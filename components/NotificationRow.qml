@@ -437,59 +437,92 @@ Item {
     // the frame, and at thumbnail size the answer to "what set it off" is
     // still "go and open it". Cropped to a letterbox so a run of them keeps
     // the list scannable however tall the originals were.
+    // At its own proportions, in a row as high as any other card's picture. No
+    // two pictures are the same shape, a screenshot, a cover, a camera frame,
+    // and cut to one shape they are all a slice of something.
     Item {
       id: previewSlot
       anchors.left: head.left
       anchors.leftMargin: avatar.width + Style.space(12)
       anchors.right: head.right
       anchors.top: head.bottom
-      // Enough to see what happened and not so much that two motion alerts
-      // fill the panel. The extra sliver is the gap above the picture, kept
-      // in the height rather than as a spacer item, so a card without a
-      // picture collapses to nothing at all instead of to six pixels of
-      // nothing.
-      height: root.hasPreview && !root.covered
-        ? Math.min(width * 9 / 16, Style.space(104)) + Style.space(6) : 0
-      visible: root.hasPreview && !root.covered
 
-      Image {
-        id: previewImage
-        anchors.fill: parent
-        anchors.topMargin: Style.space(6)
-        source: root.showPreview ? root.preview : ""
-        // Decoded at the size it is drawn at, twice over for a HiDPI screen.
-        // A list of camera frames decoded at their original size is a list
-        // that costs tens of megabytes to scroll.
-        sourceSize.width: Math.round(width * 2)
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        smooth: true
+      readonly property bool shown: root.hasPreview && !root.covered
+      // From the width of the card alone, so it is known before the picture is
+      // and nothing moves once it has loaded.
+      readonly property real frameHeight: Math.round(Math.min(Style.space(132), width * 9 / 16))
+      readonly property real natural: previewImage.status === Image.Ready && previewImage.implicitHeight > 0
+        ? previewImage.implicitWidth / previewImage.implicitHeight : 0
+      // A strip wider than the column loses its ends, and one taller than 3:4
+      // loses its foot.
+      readonly property real ratio: natural > 0 && frameHeight > 0
+        ? Math.max(3 / 4, Math.min(width / frameHeight, natural)) : 0
 
-        // Square corners inside a rounded card look like a mistake, and
-        // clipping does not round: an Item clips to its bounding box and
-        // ignores the radius. So the picture is drawn through a mask shaped
-        // like the corner it should have. The threshold and spread are what
-        // give that edge its antialiasing; without them the curve comes out
-        // as a staircase.
-        layer.enabled: true
-        layer.effect: MultiEffect {
-          maskEnabled: true
-          maskSource: previewMask
-          maskThresholdMin: 0.5
-          maskSpreadAtMin: 1.0
+      // The sliver under it brings the space below to the space beside it. Kept
+      // in the height rather than as spacer items, so a card without a picture
+      // collapses to nothing at all.
+      height: shown ? Style.space(8) + frameHeight + Style.space(2) : 0
+      visible: shown
+
+      Item {
+        id: previewFrame
+        y: Style.space(8)
+        width: Math.round(previewSlot.frameHeight * previewSlot.ratio)
+        height: previewSlot.frameHeight
+        opacity: previewSlot.ratio > 0 ? 1 : 0
+        Behavior on opacity {
+          NumberAnimation { duration: typeof Style.duration === "function" ? Style.duration(120) : 120 }
         }
-      }
 
-      // The shape, never drawn itself: MultiEffect reads its alpha and
-      // nothing else.
-      Rectangle {
-        id: previewMask
-        anchors.fill: previewImage
-        radius: Style.cornerRadius
-        color: "black"
-        visible: false
-        layer.enabled: true
-        layer.smooth: true
+        Image {
+          id: previewImage
+          anchors.fill: parent
+          source: root.showPreview ? root.preview : ""
+          // Decoded at the height it is drawn at, twice over for a HiDPI
+          // screen. A list of camera frames decoded at their original size is a
+          // list that costs tens of megabytes to scroll. The width follows, so
+          // what comes out still has the picture's own proportions.
+          sourceSize.height: Math.round(previewSlot.frameHeight * 2)
+          fillMode: Image.PreserveAspectCrop
+          verticalAlignment: previewSlot.natural < 3 / 4 ? Image.AlignTop : Image.AlignVCenter
+          asynchronous: true
+          smooth: true
+
+          // Square corners inside a rounded card look like a mistake, and
+          // clipping does not round: an Item clips to its bounding box and
+          // ignores the radius. So the picture is drawn through a mask shaped
+          // like the corner it should have. The threshold and spread are what
+          // give that edge its antialiasing; without them the curve comes out
+          // as a staircase.
+          layer.enabled: true
+          layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: previewMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
+          }
+        }
+
+        // The shape, never drawn itself: MultiEffect reads its alpha and
+        // nothing else.
+        Rectangle {
+          id: previewMask
+          anchors.fill: parent
+          radius: Math.min(Style.cornerRadius, Style.space(8))
+          color: "black"
+          visible: false
+          layer.enabled: true
+          layer.smooth: true
+        }
+
+        // Where a dark picture ends on a dark card, or a light one on a light.
+        Rectangle {
+          anchors.fill: parent
+          radius: previewMask.radius
+          color: "transparent"
+          border.width: 1
+          border.color: Qt.alpha(root.foreground, 0.1)
+        }
       }
     }
 
