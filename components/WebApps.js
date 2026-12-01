@@ -31,14 +31,20 @@ function reset() {
   index = null
 }
 
-// "https://www.Messenger.com:443/t/1" -> "messenger.com:443". Ports are kept:
-// two services on one self-hosted address are two different apps.
+// "https://www.Messenger.com/t/1" -> "messenger.com". Ports are kept:
+// two services on one self-hosted address are two different apps. The port a
+// scheme uses anyway is not one, and neither is the dot that ends a fully
+// qualified name, so "https://messenger.com:443/" and "https://messenger.com./"
+// are the same site as "https://messenger.com".
 function hostOf(url) {
-  var match = /^https?:\/\/([^\/?#]+)/i.exec(String(url || "").trim())
+  var match = /^(https?):\/\/([^\/?#]+)/i.exec(String(url || "").trim())
   if (!match) return ""
-  var host = match[1].toLowerCase()
+  var host = match[2].toLowerCase()
   var at = host.lastIndexOf("@")
   if (at >= 0) host = host.substring(at + 1)
+  var defaultPort = match[1].toLowerCase() === "https" ? ":443" : ":80"
+  if (host.slice(-defaultPort.length) === defaultPort) host = host.slice(0, -defaultPort.length)
+  host = host.replace(/\.(?=:|$)/, "")
   return host.replace(/^www\./, "")
 }
 
@@ -86,11 +92,15 @@ function lookup(body, entries) {
     indexedCount = list.length
   }
 
+  // The address itself first, which is the only thing a name without a dot in
+  // it can be: "http://homeassistant:8123" or "http://localhost:3000".
+  if (index.hasOwnProperty(host)) return index[host]
+
   // m.facebook.com has no web app of its own, but facebook.com might. Walk up
   // one label at a time, stopping short of the bare top-level domain.
   while (host.indexOf(".") > 0) {
-    if (index.hasOwnProperty(host)) return index[host]
     host = host.substring(host.indexOf(".") + 1)
+    if (host.indexOf(".") > 0 && index.hasOwnProperty(host)) return index[host]
   }
   return ""
 }
