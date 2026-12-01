@@ -3,7 +3,6 @@
   "bar.silenced": "Notifications silenced",
   "bar.silencedUnread": { "one": "Silenced · %1 new", "other": "Silenced · %1 new" },
   "bar.unread": { "one": "%1 new notification", "other": "%1 new notifications" },
-  "panel.title": "Notifications",
   "panel.search.tooltip": "Search these notifications  ( / )",
   "panel.search.placeholder": "Search",
   "panel.dnd.allow": "Allow notifications",

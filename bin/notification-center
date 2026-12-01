@@ -37,6 +37,11 @@ history_json="$src_dir/history.json"
 store=${NC_STORE:-$state_home/omarchy-notification-center}
 archive="$store/archive.jsonl"
 images="$store/images"
+# Pictures caught on their way to the service, until their notification is
+# archived. See notification-pictures.
+caught="$store/caught"
+salt_file="$store/salt"
+here=$(cd "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 seen_file="$store/seen"
 lock_file="$store/lock"
 dismissed_file="$store/dismissed"
@@ -160,6 +165,34 @@ copy_image() {
   fi
 }
 
+# The pictures notification-pictures put aside for this one, if it did: the path
+# they share, without the .icon or .image. Found by app and summary and then by
+# time, because the service numbers its notifications itself. A row in
+# history.json has waited for its toast to close and its picture is long there.
+# A per-file popup is written while the toast comes up, so for one that just
+# arrived this gives the picture a moment to land.
+caught_for() {
+  local app=$1 summary=$2 stamp=$3
+  [[ -d $caught && $stamp =~ ^[0-9]+$ ]] || return 0
+  local hash file at off best="" best_off=2001 tries=1 age
+  hash=$(printf '%s\n%s\n%s' "$(cat -- "$salt_file" 2>/dev/null)" "$app" "$summary" | sha256sum)
+  hash=${hash:0:32}
+  age=$(( $(now_ms) - stamp ))
+  (( age >= 0 && age < 3000 )) && [[ -n ${pictures_pid:-} && -e /proc/$pictures_pid ]] && tries=8
+  while (( tries-- > 0 )); do
+    for file in "$caught/$hash"-*.done; do
+      [[ -e $file ]] || continue
+      at=${file##*-}; at=${at%.done}
+      [[ $at =~ ^[0-9]+$ ]] || continue
+      off=$(( at > stamp ? at - stamp : stamp - at ))
+      (( off < best_off )) && { best=${file%.done}; best_off=$off; }
+    done
+    [[ -n $best ]] && break
+    (( tries > 0 )) && sleep 0.05
+  done
+  printf '%s' "$best"
+}
+
 # The picture a notification is about, as opposed to the icon of whatever sent
 # it. Apps that photograph something (a camera catching movement, a screenshot
 # tool) tend not to set an image hint at all: they hand the file to the action
@@ -275,6 +308,25 @@ archive_entry() {
   image_copy=$image_src
   is_path "$app_icon" && icon_copy=$(copy_image "$app_icon" "$key" "appIcon")
   is_path "$image_src" && image_copy=$(copy_image "$image_src" "$key" "image")
+
+  # What the service did not keep. A name from the icon theme stands: it is the
+  # app's own icon, and says so in every theme.
+  local aside
+  aside=""
+  (( previews )) && aside=$(caught_for "$(jq -r '.app // ""' <<< "$json")" "$(jq -r '.summary // ""' <<< "$json")" \
+    "$(jq -r '(.timestamp // 0) | floor' <<< "$json")")
+  if [[ -n $aside ]]; then
+    [[ -z $icon_copy && -f $aside.icon ]] && icon_copy=$(copy_image "$aside.icon" "$key" "appIcon")
+    [[ -z $image_copy && -f $aside.image ]] && image_copy=$(copy_image "$aside.image" "$key" "image")
+    rm -f -- "$aside.icon" "$aside.image" "$aside.done"
+  fi
+
+  # One picture sent under both names is one picture.
+  if [[ -f $images/$key-appIcon && -f $images/$key-image ]] \
+     && cmp -s -- "$images/$key-appIcon" "$images/$key-image"; then
+    rm -f -- "$images/$key-image"
+    image_copy=""
+  fi
 
   # The path the action pointed at, if it pointed at an image. This is what a
   # click opens; the command it came out of is discarded here and never
@@ -482,6 +534,19 @@ disarm_archive() {
 cmd_watch() {
   ensure_store
   mkdir -p "$src_dir" "$src_history"
+  # Its own process, because what it waits on is the bus rather than a file.
+  # Ended by the kernel with this one, like the watcher below.
+  # Not when pictures are off, which means no copy is made. NC_PICTURES=0 keeps
+  # it off the bus when the watcher is driven by hand.
+  if (( previews )) && [[ ${NC_PICTURES:-1} != 0 ]] \
+     && command -v python3 >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1 \
+     && command -v setpriv >/dev/null 2>&1; then
+    [[ -s $salt_file ]] || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$salt_file"
+    setpriv --pdeathsig TERM python3 -I "$here/notification-pictures" "$caught" "$salt_file" \
+      </dev/null >/dev/null 2>&1 &
+    pictures_pid=$!
+  fi
+
   # Catch up first: the shell has been down, or this is the first run, and
   # whatever arrived in the meantime is still lying in those directories.
   cmd_sync
@@ -552,28 +617,45 @@ cmd_list() {
     | jq -s '.' 2>/dev/null || printf '[]\n'
 }
 
-remove_key() {
-  local key=$1
-  [[ -n $key ]] || return 0
-  printf '%s\n' "$key" >> "$dismissed_file"
-  grep -vF "\"key\":\"$key\"" "$archive" > "$archive.tmp" 2>/dev/null || : > "$archive.tmp"
-  mv -f "$archive.tmp" "$archive"
-  rm -f -- "$images/$key-appIcon" "$images/$key-image" "$images/$key-preview"
-  # Both directories, not only history: a notification dismissed while its
-  # toast is still on screen is sitting in the popup directory, and leaving it
-  # there means the move into history archives it again a moment later.
-  # These names are aggregate state, even when a caller supplies one as a key.
-  if ! is_service_file "$key.json"; then
-    rm -f -- "$src_history/$key.json" "$src_dir/$key.json"
+# All of them in one pass and one rename, so a reader sees a stack either whole or
+# gone.
+remove_keys() {
+  local key patterns
+  patterns=$(mktemp "$store/remove.XXXXXX") || return 1
+  for key in "$@"; do
+    [[ -n $key ]] || continue
+    printf '%s\n' "$key" >> "$dismissed_file"
+    printf '"key":"%s"\n' "$key" >> "$patterns"
+  done
+  if [[ -s $patterns ]]; then
+    # 1 is nothing left, which is an answer. 2 is a failure, and not one to put
+    # in the archive's place.
+    grep -vFf "$patterns" "$archive" > "$archive.tmp" 2>/dev/null
+    if (( $? > 1 )); then
+      rm -f -- "$patterns" "$archive.tmp"
+      return 1
+    fi
+    mv -f "$archive.tmp" "$archive"
   fi
+  rm -f -- "$patterns"
+  for key in "$@"; do
+    [[ -n $key ]] || continue
+    rm -f -- "$images/$key-appIcon" "$images/$key-image" "$images/$key-preview"
+    # Both directories, not only history: a notification dismissed while its
+    # toast is still on screen is sitting in the popup directory, and leaving it
+    # there means the move into history archives it again a moment later.
+    # These names are aggregate state, even when a caller supplies one as a key.
+    if ! is_service_file "$key.json"; then
+      rm -f -- "$src_history/$key.json" "$src_dir/$key.json"
+    fi
+  done
 }
 
 cmd_remove() {
   ensure_store
-  local key=$1
-  [[ -n $key ]] || die "remove needs a key"
-  with_lock remove_key "$key"
-  printf '{"ok":true,"removed":%s}\n' "$(printf '%s' "$key" | jq -Rs .)"
+  [[ -n ${1:-} ]] || die "remove needs a key"
+  with_lock remove_keys "$@"
+  printf '{"ok":true,"removed":%s}\n' "$(printf '%s' "$1" | jq -Rs .)"
 }
 
 # Clear is a line drawn under what you have seen, not a shredder. It used to
@@ -756,7 +838,7 @@ case ${1:-} in
   sync)   shift; quiet=1; cmd_sync; printf '{"ok":true,"synced":true}\n' ;;
   watch)  shift; cmd_watch ;;
   list)   shift; cmd_list "${1:-200}" ;;
-  remove) shift; cmd_remove "${1:-}" ;;
+  remove) shift; cmd_remove "$@" ;;
   clear)  shift; cmd_clear ;;
   seen)   shift; cmd_seen "$@" ;;
   unread) shift; cmd_unread ;;
@@ -773,7 +855,7 @@ notification-center: the store behind the Omarchy notification center
   watch              follow the notification service and archive what it receives
   sync               catch up on anything not archived yet
   list [LIMIT]       the archive as JSON, newest first (default 200)
-  remove KEY         drop one notification
+  remove KEY...      drop these notifications
   clear              drop all of them
   seen [MS]          read or set when the center was last opened
   unread             how many arrived since then

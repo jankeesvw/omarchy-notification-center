@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Keeps the pictures notifications bring along.
+
+A notification can carry an avatar or album art, as a path or as bare pixels.
+The service draws it in the toast and lets go of it: newer builds never write
+it down, older ones only when it is a file. By the time a notification is in
+the archive there is nothing left to copy, so this listens to the same message
+the service gets and puts the picture aside until the archive comes for it.
+
+    notification-pictures DIRECTORY [SALT_FILE]
+
+Runs `busctl monitor` on the session bus, for Notify calls and nothing else.
+For each one it writes, into DIRECTORY, files named after a salted hash of the
+app and summary and the millisecond they arrived: `.icon` and `.image` for
+whichever pictures there were, then `.done`. No words are written here, because
+the service leaves some of them out of its history on purpose (one-time codes),
+and the salt is what keeps a short one from being guessed back out of a name.
+
+Standard library only.
+"""
+
+import hashlib
+import json
+import os
+import re
+import stat
+import struct
+import subprocess
+import sys
+import time
+import zlib
+from urllib.parse import unquote
+
+# A line of busctl's JSON is at least two bytes per byte of pixels. Bigger than
+# this is dropped unread: the archive does without that picture.
+MAX_LINE = 20 * 1024 * 1024
+MAX_FILE = 5 * 1024 * 1024
+MAX_SIDE = 1024
+KEEP_SECONDS = 24 * 3600
+KEEP_FILES = 600
+KEEP_BYTES = 64 * 1024 * 1024
+OURS = re.compile(r"^[0-9a-f]{32}-[0-9]{1,16}\.(icon|image|done)(\.tmp)?$")
+
+
+def is_image(data):
+    head = data[:512].lstrip()
+    return (
+        data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"))
+        or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+        or ((head.startswith(b"<svg") or head.startswith(b"<?xml")) and b"<svg" in data[:4096])
+    )
+
+
+def read_picture(value):
+    """The bytes behind a path or file:// address, if they are an image."""
+    path = value
+    if path.startswith("file://"):
+        path = unquote(path[len("file://"):])
+    if not path.startswith("/") or "\0" in path or len(path) > 4096:
+        return None
+    try:
+        # Opened once and judged by what was opened. Non-blocking, so a pipe
+        # named as a picture does not hold everything up.
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
+            return None
+        data = handle.read(MAX_FILE + 1)
+    if len(data) > MAX_FILE or not is_image(data):
+        return None
+    return data
+
+
+def png(value):
+    """A PNG of the pixels in an image-data hint, (iiibiiay)."""
+    width, height, stride, alpha, bits, channels, pixels = value
+    if bits != 8 or channels not in (3, 4) or (channels == 4) != bool(alpha):
+        return None
+    if not (0 < width <= MAX_SIDE and 0 < height <= MAX_SIDE):
+        return None
+    row = width * channels
+    # The last row may come without its padding.
+    if stride < row or len(pixels) < stride * (height - 1) + row:
+        return None
+    raw = bytes(pixels)
+    lines = b"".join(b"\0" + raw[y * stride:y * stride + row] for y in range(height))
+
+    def chunk(kind, body):
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body)))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 6 if channels == 4 else 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(lines, 6)) + chunk(b"IEND", b""))
+
+
+def pictures(icon, hints):
+    """The app icon and the picture, as bytes, by the specification's order."""
+    image = None
+    for name in ("image-data", "image_data"):
+        if name in hints and image is None:
+            image = png(hints[name]["data"])
+    for name in ("image-path", "image_path"):
+        if name in hints and image is None:
+            image = read_picture(str(hints[name]["data"]))
+    sent = read_picture(icon)
+    if image is None and sent is None and "icon_data" in hints:
+        image = png(hints["icon_data"]["data"])
+    return sent, image
+
+
+def write(directory, name, data):
+    path = os.path.join(directory, name)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    os.rename(path + ".tmp", path)
+
+
+def tidy(directory):
+    """Drops what the archive never came for, and nothing that is not ours."""
+    entries = []
+    for entry in os.scandir(directory):
+        if not OURS.match(entry.name):
+            continue
+        try:
+            info = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        entries.append((info.st_mtime, info.st_size, entry.path))
+    entries.sort(reverse=True)
+    oldest = time.time() - KEEP_SECONDS
+    total = 0
+    for index, (modified, size, path) in enumerate(entries):
+        total += size
+        if index >= KEEP_FILES or modified < oldest or total > KEEP_BYTES:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def lines(stream):
+    """Whole lines, each no longer than MAX_LINE; longer ones are skipped."""
+    while True:
+        line = stream.readline(MAX_LINE)
+        if not line:
+            return
+        if line.endswith(b"\n"):
+            yield line
+            continue
+        while line and not line.endswith(b"\n"):
+            line = stream.readline(1024 * 1024)
+
+
+def name_for(app, summary, salt=""):
+    # bash drops trailing newlines from what it reads, so they do not count.
+    text = f"{salt}\n{app}\n{summary}".rstrip("\n")
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+def handle(line, directory, salt=""):
+    """Returns how many bytes were put aside."""
+    message = json.loads(line)
+    if not isinstance(message, dict) or message.get("member") != "Notify":
+        return 0
+    data = message["payload"]["data"]
+    app, icon, summary, hints = str(data[0]), str(data[2]), str(data[3]), data[6]
+    name = f"{name_for(app, summary, salt)}-{int(time.time() * 1000)}"
+    sent, image = pictures(icon, hints)
+    # One picture sent under both names is one picture.
+    if image == sent:
+        image = None
+    if sent:
+        write(directory, name + ".icon", sent)
+    if image:
+        write(directory, name + ".image", image)
+    write(directory, name + ".done", b"")
+    return len(sent or b"") + len(image or b"")
+
+
+def follow(directory, salt):
+    # setpriv ends busctl with this process, however this process ends.
+    monitor = subprocess.Popen(
+        ["setpriv", "--pdeathsig", "TERM", "busctl", "--user", "--json=short", "monitor",
+         "--match=type='method_call',interface='org.freedesktop.Notifications',member='Notify'"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    count = written = 0
+    for line in lines(monitor.stdout):
+        try:
+            written += handle(line, directory, salt)
+        except (ValueError, KeyError, IndexError, TypeError, OSError, OverflowError):
+            # Somebody's odd notification. The next one may be fine.
+            continue
+        count += 1
+        if count >= 50 or written > KEEP_BYTES // 4:
+            tidy(directory)
+            count = written = 0
+    monitor.wait()
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: notification-pictures DIRECTORY [SALT_FILE]")
+    directory = sys.argv[1]
+    os.umask(0o077)
+    try:
+        os.mkdir(directory, 0o700)
+    except FileExistsError:
+        pass
+    # A real directory and ours, because things are deleted from it.
+    info = os.lstat(directory)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        sys.exit(f"{directory} is not a directory of yours")
+    salt = ""
+    if len(sys.argv) == 3:
+        with open(sys.argv[2], encoding="ascii") as handle_:
+            salt = handle_.read(128).strip()
+    while True:
+        tidy(directory)
+        started = time.time()
+        follow(directory, salt)
+        # The bus went away, or put the monitor off it. Back before long, but
+        # not in a tight loop if it keeps happening.
+        time.sleep(5 if time.time() - started > 60 else 30)
+
+
+if __name__ == "__main__":
+    main()

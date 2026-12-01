@@ -37,12 +37,11 @@ Item {
 
   // Do Not Disturb, for panels the shell gives no route to
   // omarchy.notifications: a third-party entry is only handed its own service.
-  // Read from the state file that service writes back on every change, and set
-  // through its IPC target, so a toggle from anywhere else shows up here too.
-  // That file is notifications/quiet.json now; older releases wrote
-  // notifications.json, which is only read when there is no quiet.json.
+  // Asked and set through that service's IPC target, which is whichever service
+  // is running. Not read from its state file: a cloned service keeps one of its
+  // own, and the other one's goes on saying what was true when it last ran. The
+  // files are only watched for when to ask again.
   readonly property QtObject notifications: dndBridge
-  property bool quietStateLoaded: false
 
   QtObject {
     id: dndBridge
@@ -54,17 +53,45 @@ Item {
     }
   }
 
+  function askDnd() {
+    if (!dndProc.running) dndProc.running = true
+  }
+
+  Process {
+    id: dndProc
+    command: ["omarchy-shell", "notifications", "isDnd"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var answer = String(text).trim()
+        if (answer !== "on" && answer !== "off") return
+        dndBridge.doNotDisturb = answer === "on"
+        dndRetry.stop()
+      }
+    }
+  }
+
+  // The services come up in no particular order, so the first question may be
+  // asked before there is anybody to answer it.
+  Timer {
+    id: dndRetry
+    property int tries: 0
+    interval: 1000
+    repeat: true
+    running: true
+    triggeredOnStart: true
+    onTriggered: {
+      root.askDnd()
+      if (++tries >= 15) stop()
+    }
+  }
+
   FileView {
     path: Quickshell.env("HOME") + "/.local/state/omarchy/notifications/quiet.json"
     printErrors: false
     watchChanges: true
-    onFileChanged: reload()
-    onLoaded: {
-      try {
-        dndBridge.doNotDisturb = JSON.parse(text()).dnd === true
-        root.quietStateLoaded = true
-      } catch (e) {
-      }
+    onFileChanged: {
+      reload()
+      root.askDnd()
     }
   }
 
@@ -72,13 +99,9 @@ Item {
     path: Quickshell.env("HOME") + "/.local/state/omarchy/notifications.json"
     printErrors: false
     watchChanges: true
-    onFileChanged: reload()
-    onLoaded: {
-      try {
-        if (!root.quietStateLoaded)
-          dndBridge.doNotDisturb = JSON.parse(text()).dnd === true
-      } catch (e) {
-      }
+    onFileChanged: {
+      reload()
+      root.askDnd()
     }
   }
 
@@ -143,6 +166,17 @@ Item {
     Quickshell.execDetached(root.storeCommand(["remove", String(key)]))
   }
 
+  function removeAll(keys) {
+    var gone = ({})
+    for (var i = 0; i < keys.length; i++) gone[keys[i]] = true
+    var next = []
+    for (var j = 0; j < entries.length; j++)
+      if (!gone[entries[j].key]) next.push(entries[j])
+    entries = next
+    entriesReset()
+    Quickshell.execDetached(root.storeCommand(["remove"].concat(keys)))
+  }
+
   // Detached, like remove and seed above it: a clear that arrives while the
   // previous one is still running used to return early and never happen, so
   // the list came back on the next sync and the button looked broken.
@@ -171,6 +205,14 @@ Item {
     entryAdded(entry)
   }
 
+  // Whether pictures are kept is read by the watcher when it starts.
+  property bool watchAgain: false
+  onShowPreviewChanged: {
+    if (!watchProc.running) return
+    watchAgain = true
+    watchProc.running = false
+  }
+
   Process {
     id: watchProc
     command: root.storeCommand(["watch"])
@@ -179,7 +221,14 @@ Item {
     stdout: SplitParser {
       onRead: function(line) { root.absorb(line) }
     }
-    onExited: restartWatch.restart()
+    onExited: {
+      if (root.watchAgain) {
+        root.watchAgain = false
+        Qt.callLater(function() { watchProc.running = true })
+      } else {
+        restartWatch.restart()
+      }
+    }
   }
 
   Timer {

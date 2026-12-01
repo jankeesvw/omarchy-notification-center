@@ -46,13 +46,57 @@ Panel {
   // ----------------------------------------------------------------- settings
 
   readonly property int panelWidth: setting("panelWidth", 420)
-  readonly property int listHeight: setting("listHeight", 0)
   readonly property string badge: setting("badge", "Dot")
   readonly property int keepDays: setting("keepDays", 30)
   readonly property int maxItems: setting("maxItems", 1000)
   readonly property string clickAction: setting("clickAction", "Auto")
   readonly property bool showBody: setting("showBody", true)
   readonly property bool showPreview: setting("showPreview", true)
+
+  // Frosted glass, for as long as the compositor blurs. Without the blur it
+  // would be one text lying over another, so then it is the plain colour.
+  readonly property bool wantsFrost: setting("background", "Frosted glass") === "Frosted glass"
+  property bool blurred: false
+  property bool canFrost: true
+  readonly property bool frosted: wantsFrost && blurred && canFrost
+
+  onWantsFrostChanged: if (wantsFrost) blurProc.running = true
+  Process {
+    id: blurProc
+    command: ["hyprctl", "-j", "getoption", "decoration:blur:enabled"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          root.blurred = JSON.parse(text).bool === true
+        } catch (e) {
+          root.blurred = false
+        }
+      }
+    }
+  }
+
+  // Out at the edge of the screen: opened by the pointer reaching it, and gone
+  // again once the pointer is off the panel. It leaves the keyboard with the
+  // window you were typing in until you ask for the search.
+  readonly property bool edgeOpens: setting("edge", false)
+  property bool peeking: false
+
+  Edge {
+    id: edge
+    readonly property var barWindow: button.QsWindow.window
+    screen: barWindow ? barWindow.screen : null
+    visible: root.edgeOpens && barWindow !== null && root.bar !== null && root.bar.position !== "right"
+    onReached: if (!root.opened) {
+      root.peeking = true
+      root.open()
+    }
+  }
+
+  Timer {
+    interval: 350
+    running: root.peeking && root.opened && !edge.hovered && !cardHover.hovered
+    onTriggered: root.close()
+  }
 
   // The plugin's own strings, one catalog per Omarchy language under i18n/.
   // Follows Setup > Language live; a missing string falls back to English.
@@ -84,8 +128,17 @@ Panel {
 
   readonly property bool dnd: notificationService ? notificationService.doNotDisturb : false
 
-  function toggleDnd() {
-    if (notificationService) notificationService.setDoNotDisturb(!notificationService.doNotDisturb)
+  // The bell in the panel was pressed, and the button that silences is out.
+  property bool dndAsked: false
+  Timer {
+    interval: 5000
+    running: root.dndAsked
+    onTriggered: root.dndAsked = false
+  }
+
+  function setDnd(on) {
+    dndAsked = false
+    if (notificationService) notificationService.setDoNotDisturb(on)
   }
 
   // ------------------------------------------------------------- the store
@@ -162,6 +215,7 @@ Panel {
   }
 
   function startSearch() {
+    peeking = false
     searching = true
     Qt.callLater(function() { if (root.searching) search.forceActiveFocus() })
   }
@@ -175,11 +229,63 @@ Panel {
 
   Process { id: focusProc }
 
+  // The cards that were dismissed, by key, until they have slid out. A row can
+  // also go because a search no longer matches it, and that one simply goes.
+  property var leaving: ({})
+  readonly property bool sweeping: Object.keys(leaving).length > 0
+
+  function leave(keys) {
+    var next = Object.assign({}, leaving)
+    for (var i = 0; i < keys.length; i++) next[keys[i]] = true
+    leaving = next
+    leaveSettle.restart()
+  }
+
+  Timer {
+    id: leaveSettle
+    interval: 380
+    onTriggered: {
+      root.leaving = ({})
+      list.returnToBounds()
+    }
+  }
+
+  // Taken out of the list here rather than by the rebuild that follows, which
+  // would start the list over from the top. The selection moves to what comes
+  // into its place, and a stack that loses a card stays open if it was.
   function remove(key) {
+    var index = indexOfKey(key)
+    if (index >= 0) {
+      var gone = rows.get(index)
+      var stackKey = gone.stackKey
+      var wasOpen = gone.stackSize > 1 && stackOpen(gone.stackId)
+      var wasSelected = key === selectedKey
+      var wasHovered = gone.stackSize > 1 && hoverStack === gone.stackId
+      leave([key])
+      rows.remove(index)
+      restack()
+      if (wasHovered)
+        for (var h = Math.max(0, index - 1); h <= index && h < rows.count; h++)
+          if (rows.get(h).stackKey === stackKey) hoverStack = rows.get(h).stackId
+      if (wasSelected) select(Math.min(index, rows.count - 1))
+      if (wasOpen) {
+        // By keyboard it stays open only while the selection is still in it.
+        var at = indexOfKey(selectedKey)
+        var left = selectionByKey && (at < 0 || rows.get(at).stackKey !== stackKey)
+        var next = left ? ({}) : Object.assign({}, openStacks)
+        for (var i = Math.max(0, index - 1); !left && i <= index && i < rows.count; i++)
+          if (rows.get(i).stackKey === stackKey) next[rows.get(i).stackId] = true
+        openStacks = next
+      }
+      revealSelection()
+    }
     if (store) store.remove(key)
   }
 
   function clearAll() {
+    var keys = []
+    for (var i = 0; i < rows.count; i++) keys.push(rows.get(i).key)
+    leave(keys)
     if (store) store.clearAll()
   }
 
@@ -188,6 +294,9 @@ Panel {
     if (root.opened && store) store.markSeen()
     if (!matches(entry)) return
     rows.insert(0, rowFor(entry))
+    restack()
+    if (!selectionMoved) select(0)
+    revealSelection()
     if (root.opened && list.atYBeginning) Qt.callLater(function() {
       if (root.opened) list.positionViewAtBeginning()
     })
@@ -220,14 +329,250 @@ Panel {
       urgency: Number(entry.urgency || 0),
       timestamp: Number(entry.timestamp || 0),
       day: dayOf(Number(entry.timestamp || 0)),
+      stackKey: stackKeyOf(entry),
+      // Written by restack(): which stack this is in, how far down, and how
+      // many are in it.
+      stackId: String(entry.key || ""),
+      depth: 0,
+      stackSize: 1,
       time: Qt.formatDateTime(new Date(Number(entry.timestamp || 0)), "HH:mm")
     }
   }
 
-  function rebuild() {
-    rows.clear()
+  // The day the headings were written on. After midnight they say "Today" about
+  // yesterday, and stacks go by them.
+  property string builtOn: ""
+
+  function rebuild(force) {
+    var wanted = []
     for (var i = 0; i < entries.length; i++)
-      if (matches(entries[i])) rows.append(rowFor(entries[i]))
+      if (matches(entries[i])) wanted.push(entries[i])
+
+    // Nothing to do when the list already says this, which is what it does
+    // right after a removal.
+    var same = force !== true && wanted.length === rows.count
+    for (var k = 0; same && k < wanted.length; k++)
+      if (rows.get(k).key !== String(wanted[k].key || "")) same = false
+    if (same) {
+      // Searching takes the stacks apart, also when it finds everything.
+      restack()
+      return
+    }
+
+    // More of the same at the end, which is what a removal past the page size
+    // comes to, goes on at the end.
+    var prefix = force !== true && rows.count > 0 && rows.count < wanted.length
+    for (var p = 0; prefix && p < rows.count; p++)
+      if (rows.get(p).key !== String(wanted[p].key || "")) prefix = false
+
+    if (!prefix) {
+      rows.clear()
+      builtOn = new Date().toDateString()
+    }
+    for (var j = rows.count; j < wanted.length; j++) rows.append(rowFor(wanted[j]))
+    restack()
+    if (!selectionMoved || indexOfKey(selectedKey) < 0) select(0)
+    revealSelection()
+  }
+
+  // ---------------------------------------------------------------- selection
+  //
+  // One card is always the selected one, and the keyboard and the pointer move
+  // the same selection: two highlights in one list is one too many. Kept by key
+  // rather than by index, so it stays with its notification as others arrive.
+
+  property string selectedKey: ""
+  // Until you move it, the selection stays on the newest.
+  property bool selectionMoved: false
+  // Whether the keyboard moved it last, in which case the list keeps it in
+  // view. Under a pointer it is in view already.
+  property bool selectionByKey: false
+
+  // Which card is held where it was on screen while the stacks around it open
+  // and close, and by which edge. The selected one when the keyboard moves, by
+  // its top going down and its bottom going up, so nothing carries it along.
+  // Going up into a closed stack it is the card on top of that stack, so the
+  // stack comes out from under it, downwards, whichever way it was reached.
+  property bool following: false
+  property string followKey: ""
+  property bool anchorBottom: false
+  property real anchorAt: 0
+
+  // False for the first moment the panel is open. It may have been opened with
+  // a shortcut that ends in Delete, or over a window somebody was typing in,
+  // and neither of those keys was meant for the card on top.
+  property bool settled: false
+  Timer {
+    interval: 400
+    running: root.opened
+    onRunningChanged: if (running) root.settled = false
+    onTriggered: root.settled = true
+  }
+
+  function indexOfKey(key) {
+    for (var i = 0; i < rows.count; i++)
+      if (rows.get(i).key === key) return i
+    return -1
+  }
+
+  function select(index) {
+    selectedKey = index >= 0 && index < rows.count ? rows.get(index).key : ""
+  }
+
+  function moveSelection(step) {
+    if (rows.count === 0) return
+    var from = Math.max(indexOfKey(selectedKey), step > 0 ? -1 : 0)
+    var to = from < 0 ? 0 : Math.max(0, Math.min(rows.count - 1, from + step))
+    var row = rows.get(to)
+    var enters = step < 0 && row.depth > 0 && !stackOpen(row.stackId)
+                 && list.itemAtIndex(to - row.depth)
+    list.cancelFlick()
+    if (enters) hold(to - row.depth, false)
+    else hold(to, step < 0)
+    // A stack comes apart when the selection comes to it, from either end, and
+    // closes behind it when it leaves.
+    // Up from the top of the list leaves it too, with nowhere further to go.
+    var next = ({})
+    if (row.stackSize > 1 && from + step >= 0) next[row.stackId] = true
+    if (Object.keys(next).join() !== Object.keys(openStacks).join()) openStacks = next
+    selectionMoved = true
+    selectionByKey = true
+    select(to)
+    follow()
+  }
+
+  // Keeps a card where it is on screen while the list changes shape around it.
+  function hold(index, byBottom) {
+    var item = list.itemAtIndex(index)
+    anchorBottom = byBottom
+    anchorAt = item ? item.y + (byBottom ? item.height : 0) - list.contentY
+                    : byBottom ? 0 : list.height
+    followKey = rows.get(index).key
+  }
+
+  function follow() {
+    following = true
+    followSelection()
+    stackSettle.restart()
+  }
+
+  function followSelection() {
+    var index = indexOfKey(followKey)
+    if (index < 0) return
+    var item = list.itemAtIndex(index)
+    if (!item) {
+      list.positionViewAtIndex(index, ListView.Contain)
+      return
+    }
+    var y = item.y + (anchorBottom ? item.height : 0) - anchorAt
+    // All of the selected card in view when the keyboard went there. Under the
+    // pointer it is as much in view as it was, and scrolling would put another
+    // card there.
+    var chosen = selectionByKey ? indexOfKey(selectedKey) : -1
+    var card = chosen < 0 ? null : list.itemAtIndex(chosen)
+    if (card) {
+      y = Math.max(y, card.y + card.height - list.height)
+      y = Math.min(y, card.y - Style.space(8))
+    }
+    // Never past either end of the list. The end is only known once the last
+    // row exists; until then there is more to come.
+    var end = list.itemAtIndex(rows.count - 1)
+    if (end) y = Math.min(y, end.y + end.height + (list.footerItem ? list.footerItem.height : 0) - list.height)
+    y = chosen === 0 ? list.originY : Math.max(y, list.originY)
+    if (Math.abs(y - list.contentY) > 0.5) list.contentY = y
+  }
+
+  // What goes or arrives can join two stacks into one, or put a card on top of
+  // the selected one. A selection nobody can see is one Delete away from
+  // removing the wrong thing, so its stack opens.
+  function revealSelection() {
+    var index = indexOfKey(selectedKey)
+    if (index >= 0 && !readable(rows.get(index))) openStackAt(index)
+  }
+
+  function activateSelection() {
+    var index = indexOfKey(selectedKey)
+    if (index >= 0) press(rows.get(index).key)
+  }
+
+  // ------------------------------------------------------------------- stacks
+  //
+  // Notifications that came in one after another from the same app lie on top
+  // of each other, newest up, and come apart under the pointer. Only an
+  // unbroken run, so the order of the list is still the order things arrived
+  // in, and never across a day heading. A critical notification is always a
+  // card of its own: being covered is the one thing it must not be.
+
+  property var openStacks: ({})
+
+  function stackOpen(id) {
+    return openStacks[id] === true
+  }
+
+  // Who a notification is from, as far as stacking goes. A browser sends every
+  // site's notifications under its own name, so the site it names counts too.
+  // A sender with no name of its own is nobody in particular, and nobody's
+  // notifications do not belong together.
+  function stackKeyOf(entry) {
+    var app = String(entry.app || "").trim()
+    if (app === "" || app === "notify-send" || app === "omarchy-action") return ""
+    if (Number(entry.urgency || 0) === 2) return ""
+    var site = /^\s*<a\s+href\s*=\s*["']https?:\/\/([^\/"'?#]+)/i.exec(String(entry.body || ""))
+    return app + "\n" + (site ? site[1].toLowerCase() : "")
+  }
+
+  function restack() {
+    var start = 0
+    while (start < rows.count) {
+      var first = rows.get(start)
+      var end = start + 1
+      while (first.stackKey !== "" && filter === "" && end < rows.count
+             && rows.get(end).stackKey === first.stackKey && rows.get(end).day === first.day) end++
+      // Named after its oldest, so a stack keeps its name as it grows.
+      var id = rows.get(end - 1).key
+      for (var i = start; i < end; i++) {
+        var row = rows.get(i)
+        if (row.stackId !== id) rows.setProperty(i, "stackId", id)
+        if (row.depth !== i - start) rows.setProperty(i, "depth", i - start)
+        if (row.stackSize !== end - start) rows.setProperty(i, "stackSize", end - start)
+      }
+      start = end
+    }
+  }
+
+  // The closed stack under the pointer, which spreads until the titles under
+  // the first can be read. It stays that way until the pointer is on another
+  // stack or off the list, so what is below it only moves when it has to.
+  property string hoverStack: ""
+
+  function hoverOver(index) {
+    var row = rows.get(index)
+    var id = row.stackSize > 1 && !stackOpen(row.stackId) ? row.stackId : ""
+    if (id === "" || id === hoverStack) return
+    hold(index - row.depth, false)
+    hoverStack = id
+    follow()
+  }
+
+  function hoverOff() {
+    hoverStack = ""
+    var index = indexOfKey(selectedKey)
+    if (index >= 0 && !readable(rows.get(index))) select(index - rows.get(index).depth)
+  }
+
+  // Opens the stack a card is in. The ones above it that were open stay
+  // open and the ones below it close, so nothing above it ever changes height
+  // and what you are pointing at stays where it is.
+  function openStackAt(index) {
+    if (index < 0 || index >= rows.count) return
+    var next = ({})
+    var target = rows.get(index)
+    for (var i = 0; i < index; i++) {
+      var id = rows.get(i).stackId
+      if (openStacks[id] === true) next[id] = true
+    }
+    if (target.stackSize > 1) next[target.stackId] = true
+    if (Object.keys(next).join() !== Object.keys(openStacks).join()) openStacks = next
   }
 
   onFilterChanged: rebuild()
@@ -236,7 +581,7 @@ Panel {
   // language switch has to build them again.
   Connections {
     target: strings
-    function onStringsChanged() { root.rebuild() }
+    function onStringsChanged() { root.rebuild(true) }
   }
 
   // The heading a notification is filed under. Days rather than hours, because
@@ -303,11 +648,90 @@ Panel {
     root.close()
   }
 
+  // Whether a covered card can be read where it is: its stack is open, or it is
+  // one of the first two under the pointer.
+  function readable(row) {
+    return row.depth === 0 || stackOpen(row.stackId) || (hoverStack === row.stackId && row.depth <= 2)
+  }
+
+  // A click on a card that can be read is a click on that card, except that the
+  // one on top of a closed stack opens the stack first, when there is more in it
+  // than the pointer already shows.
+  function press(key) {
+    var index = indexOfKey(key)
+    if (index < 0) return
+    var row = rows.get(index)
+    var closed = row.stackSize > 1 && !stackOpen(row.stackId)
+    var allShown = hoverStack === row.stackId && row.stackSize <= 3
+    if (closed && !allShown && (row.depth === 0 || !readable(row))) {
+      // Held where it was clicked, while another one above it closes.
+      var top = index - row.depth
+      hold(top, false)
+      var next = ({})
+      next[row.stackId] = true
+      openStacks = next
+      hoverStack = ""
+      select(top)
+      selectionMoved = true
+      follow()
+    } else {
+      activate(row)
+    }
+  }
+
+  // A click anywhere that is not a card puts the stacks back together.
+  function closeStacks() {
+    hoverStack = ""
+    openStacks = ({})
+    var index = indexOfKey(selectedKey)
+    if (index >= 0) select(index - rows.get(index).depth)
+    stackSettle.restart()
+  }
+
+  // The dismiss button of the card on top of a closed stack is the stack's.
+  function dismiss(key) {
+    var index = indexOfKey(key)
+    if (index < 0) return
+    var row = rows.get(index)
+    var closed = row.stackSize > 1 && !stackOpen(row.stackId)
+    if (closed && (row.depth === 0 || !readable(row))) removeStack(row.stackId)
+    else remove(key)
+  }
+
+  function removeStack(id) {
+    var keys = []
+    var first = -1
+    for (var i = rows.count - 1; i >= 0; i--) {
+      if (rows.get(i).stackId !== id) continue
+      keys.push(rows.get(i).key)
+      first = i
+    }
+    if (keys.length === 0) return
+    leave(keys)
+    rows.remove(first, keys.length)
+    restack()
+    if (keys.indexOf(selectedKey) >= 0) select(Math.min(first, rows.count - 1))
+    revealSelection()
+    if (store) store.removeAll(keys)
+  }
+
   // Chat apps rarely register an action and simply expect a click to bring
   // their window up. This is the helper the notification service uses for the
   // same fallback, so a click here lands where a click on the toast would have.
+  //
+  // It matches the name against window classes as a regular expression, and an
+  // app's name is rarely its class to the letter: "Telegram Desktop" is
+  // org.telegram.desktop. So the gaps match any separator, and the classes the
+  // app's desktop entry names are tried as well.
   function focusApp(app) {
-    focusProc.command = [root.omarchyPath + "/bin/omarchy-hyprland-focus-app", app]
+    var escape = function(text) { return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") }
+    var patterns = [app.split(/[ ._-]+/).filter(function(word) { return word !== "" }).join("[ ._-]*")]
+    var entry = DesktopEntries.heuristicLookup(app)
+    var classes = entry ? [entry.startupClass, entry.id] : []
+    for (var i = 0; i < classes.length; i++)
+      if (/^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/.test(String(classes[i] || "")))
+        patterns.push("^" + escape(classes[i]) + "$")
+    focusProc.command = [root.omarchyPath + "/bin/omarchy-hyprland-focus-app", patterns.join("|")]
     focusProc.running = true
   }
 
@@ -332,13 +756,25 @@ Panel {
   Component.onCompleted: bindStore()
 
   onOpenedChanged: {
+    if (opened && store && store.askDnd) store.askDnd()
+    if (opened && wantsFrost) blurProc.running = true
     if (!opened) {
+      peeking = false
+      dndAsked = false
+      openStacks = ({})
+      hoverStack = ""
+      selectionMoved = false
+      selectionByKey = false
+      following = false
+      select(0)
+      list.positionViewAtBeginning()
       searching = false
       filter = ""
       search.text = ""
       return
     }
     now = Date.now()
+    if (builtOn !== "" && builtOn !== new Date().toDateString()) rebuild(true)
     if (store) store.load()
     readMark = lastSeen
     if (store) store.markSeen()
@@ -383,10 +819,11 @@ Panel {
     }
 
     onPressed: function(b) {
-      // Right-click silences without opening anything, because deciding you
-      // want quiet and wanting to read the backlog are opposite impulses.
-      if (b === Qt.RightButton) {
-        root.toggleDnd()
+      // Right-click is the way to Do Not Disturb, and not the switch itself:
+      // silencing everything is not something to do with one stray click.
+      if (b === Qt.RightButton && !root.dnd) {
+        if (!root.opened) root.open()
+        root.dndAsked = true
         return
       }
       root.toggle()
@@ -462,48 +899,127 @@ Panel {
     owner: root
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: popup.fittedContentWidth(Style.space(root.panelWidth))
-    // fittedContentHeight() clamps against availableCardHeight, which collapses
-    // to its 120px minimum under a screen-sized bar window (see
-    // usableCardHeight below), so the same fit is done here against the
-    // corrected ceiling: the content plus the card insets, never taller than
-    // the space the screen actually has.
-    contentHeight: Math.round(Math.min(
-      Math.max(popup.verticalContentInset, content.implicitHeight + popup.verticalContentInset),
-      popup.usableCardHeight))
 
-    // The stock omarchy bar window is only as tall as the bar strip, so the
-    // screen minus that window is the space a panel has. Shibumi draws its
-    // strip inside a screen-sized window instead, which makes KeyboardPanel
-    // mistake the whole screen for the bar and collapse to its 120px safety
-    // minimum - a card a few entries tall no matter how much room there is.
-    // Measure the strip itself when the window is screen-sized; both bars
-    // expose barSize, so this works under either host.
-    readonly property real usableCardHeight: {
-      if (barH >= screenH && root.bar && Number(root.bar.barSize) > 0)
-        return Math.max(120, screenH - (Number(root.bar.barSize) + gap + margin))
-      return availableCardHeight
+    // A column down the side of the screen, the way macOS has it: as tall as a
+    // window would be whatever it holds, starting and ending where one does, and
+    // flush with the right edge.
+    // Beside a bar on the left the panel would hang from that bar, so there the
+    // gap is the rest of the screen.
+    gap: barPos === "left" ? Math.max(0, Math.round(screenW - contentWidth - barDepth))
+       : inset
+    // Style.gapsOut is half of Hyprland's. Beside a vertical bar KeyboardPanel
+    // keeps one margin for both directions, and that one has to be nothing.
+    readonly property real inset: barAcross && typeof Style.gapsOut === "number" ? Math.max(0, Style.gapsOut * 2) : 0
+    contentWidth: Math.round(Math.min(Style.space(root.panelWidth), Math.max(120, screenW))) + overhang
+    contentHeight: Math.round(Math.max(120, screenH - (barAcross ? barDepth : 0) - inset * 2))
+    readonly property var edges: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
+    borderSpec: barAcross ? edges
+      : { color: edges.color, gradient: edges.gradient,
+          widths: { top: Border.top(edges), right: 0, bottom: Border.bottom(edges), left: Border.left(edges) } }
+
+    // The corners are the theme's, and only the left ones are for showing: the
+    // card is this much wider than what can be seen of it, and what is over
+    // lies past the edge of the screen with its corners and its border.
+    readonly property real overhang: barAcross ? Math.ceil(Style.cornerRadius + Border.right(edges)) : 0
+
+    readonly property bool barAcross: barPos === "top" || barPos === "bottom"
+
+    // The stock bar window is only as tall as the bar strip. Shibumi draws its
+    // strip inside a screen-sized window instead, so there the strip is what
+    // gets measured; both bars expose barSize.
+    readonly property real barDepth: {
+      if (barH >= screenH && root.bar && Number(root.bar.barSize) > 0) return Number(root.bar.barSize)
+      return typeof popup.barThickness === "number" ? popup.barThickness : barH
     }
+
+    // It slides in from the right and back out again. KeyboardPanel keeps its
+    // card `margin` inside the screen, so a negative margin is a card that far
+    // off the edge. Beside a vertical bar the card has no edge of the screen to
+    // come from, so there it fades instead.
+    property real slide: root.opened ? 1 : 0
+    Behavior on slide {
+      NumberAnimation {
+        duration: typeof Style.duration === "function" ? Style.duration(root.opened ? 280 : 200) : 240
+        easing.type: root.opened ? Easing.OutCubic : Easing.InCubic
+      }
+    }
+    margin: barAcross ? -Math.round(overhang + (contentWidth - overhang) * (1 - slide)) : 0
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
+      anchors.rightMargin: popup.overhang
       // While the search field has the focus it owns every key, including the
       // ones this would otherwise read as navigation.
       blocked: root.searching
       onCloseRequested: root.close()
-      onMoveRequested: function(dx, dy) { list.flick(0, dy > 0 ? -900 : 900) }
+
+      // KeyboardPanel's own card fades and scales in from the bar, and the fade
+      // would finish before the slide did.
+      readonly property var card: parent ? parent.parent : null
+      // The whole card, its padding and the edge of the screen included.
+      HoverHandler {
+        id: cardHover
+        parent: keyCatcher.card
+      }
+
+      // What KeyboardPanel calls stepping aside: no keyboard, and only the card
+      // takes the pointer.
+      Binding {
+        target: popup; property: "yielding"; value: root.peeking
+        when: popup.yielding !== undefined
+      }
+
+      Binding {
+        target: keyCatcher.card; property: "radius"; value: 0
+        when: keyCatcher.card !== null && keyCatcher.card.radius !== undefined && !popup.barAcross
+      }
+      Binding {
+        target: keyCatcher.card; property: "color"
+        value: Qt.alpha(Commons.Color.popups.background, 0.5)
+        when: keyCatcher.card !== null && root.frosted
+      }
+      Loader {
+        active: root.frosted && keyCatcher.card !== null
+        Component.onCompleted: setSource("components/Frost.qml", { window: popup, card: keyCatcher.card })
+        onStatusChanged: if (status === Loader.Error) root.canFrost = false
+      }
+      Binding {
+        target: keyCatcher.card; property: "shown"; value: 1
+        when: keyCatcher.card !== null && keyCatcher.card.shown !== undefined
+      }
+      Binding {
+        target: keyCatcher.card; property: "opacity"
+        value: popup.barAcross ? (popup.slide > 0 ? 1 : 0) : popup.slide
+        when: keyCatcher.card !== null
+      }
+
+      onMoveRequested: function(dx, dy) { if (dy !== 0) root.moveSelection(dy) }
+      // Enter only. The catcher has Space activate too, and a space typed at a
+      // window this just opened over should not open anything.
+      onReturnRequested: if (root.settled) root.activateSelection()
+      onDeleteRequested: if (root.settled && root.selectedKey !== "") root.remove(root.selectedKey)
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(text) {
         // "/" is the only key that starts a search, because a panel that
         // started filtering on any keypress would be a panel that swallows
         // whatever you were typing in the window underneath.
-        if (text === "/") root.startSearch()
+        // Ctrl+F arrives here as the control character it types.
+        if (text === "/" || text === "\u0006") root.startSearch()
+      }
+
+      MouseArea {
+        anchors.fill: parent
+        anchors.margins: -popup.padding
+        onClicked: root.closeStacks()
       }
 
       Column {
         id: content
         anchors.fill: parent
+        // Past the padding, so the list runs off the bottom of the screen
+        // rather than stopping short of it.
+        anchors.bottomMargin: -popup.padding
         spacing: Style.space(8)
 
         // -------------------------------------------------------- header
@@ -511,15 +1027,36 @@ Panel {
         Item {
           id: header
           width: parent.width
-          height: Math.max(title.implicitHeight, actions.height)
+          height: actions.height
 
-          PanelSectionHeader {
-            id: title
+          // Do Not Disturb, on a side of its own and in two steps. Turning it
+          // on by accident looks like nothing at all until the thing you were
+          // waiting for never shows up, so the bell only brings out the button
+          // that does it. Turning it off is one click, and says what it is.
+          Row {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            text: strings.t("panel.title").toLocaleUpperCase()
-            foreground: root.foreground
-            fontFamily: root.fontFamily
+            spacing: Style.space(2)
+
+            PanelActionButton {
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: root.dnd ? "\uDB80\uDC9B" : "\uDB80\uDC9A"
+              tooltipText: root.dnd ? strings.t("panel.dnd.allow") : strings.t("panel.dnd.silence")
+              foreground: root.dnd ? Commons.Color.accent : root.foreground
+              fontFamily: root.fontFamily
+              enabled: root.notificationService !== null
+              onClicked: root.dnd ? root.setDnd(false) : root.dndAsked = !root.dndAsked
+            }
+
+            Button {
+              anchors.verticalCenter: parent.verticalCenter
+              visible: root.dnd || root.dndAsked
+              text: root.dnd ? strings.t("panel.dnd.allow") : strings.t("panel.dnd.silence")
+              foreground: root.dnd ? Commons.Color.accent : root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.caption
+              onClicked: root.setDnd(!root.dnd)
+            }
           }
 
           Row {
@@ -548,19 +1085,8 @@ Panel {
               onClicked: root.searching ? root.endSearch() : root.startSearch()
             }
 
-            PanelActionButton {
-              anchors.verticalCenter: parent.verticalCenter
-              iconText: root.dnd ? "\uDB80\uDC9B" : "\uDB80\uDC9A"
-              tooltipText: root.dnd ? strings.t("panel.dnd.allow") : strings.t("panel.dnd.silence")
-              foreground: root.dnd ? Commons.Color.accent : root.foreground
-              fontFamily: root.fontFamily
-              enabled: root.notificationService !== null
-              onClicked: root.toggleDnd()
-            }
-
-            // A word rather than a glyph. The other control in this row
-            // silences and this one empties the panel, and a picture of a
-            // broom is not the place to find out which is which.
+            // A word rather than a glyph: it empties the panel, and a picture
+            // of a broom is not the place to find that out.
             Button {
               anchors.verticalCenter: parent.verticalCenter
               text: strings.t("panel.clear")
@@ -584,46 +1110,60 @@ Panel {
           foreground: root.foreground
           onTextChanged: root.filter = text
           Keys.onEscapePressed: root.endSearch()
-          Keys.onDownPressed: list.flick(0, -900)
-          Keys.onUpPressed: list.flick(0, 900)
+          Keys.onDownPressed: root.moveSelection(1)
+          Keys.onUpPressed: root.moveSelection(-1)
+          Keys.onReturnPressed: root.activateSelection()
+          Keys.onEnterPressed: root.activateSelection()
         }
 
         // ---------------------------------------------------------- list
 
         ListView {
           id: list
-          width: parent.width
-          // Grows with what it holds and stops at the bottom of the screen,
-          // which is where macOS puts the end of its notification column. The
-          // ceiling is what is left of the screen once the header, the search
-          // field and the footer have had their share, so the panel fills the
-          // display without ever being taller than it.
-          //
-          // Search is counted in whether it is showing or not: opening it must
-          // not push the footer out through the bottom of the card.
-          readonly property int cap: {
-            if (root.listHeight > 0) return Style.space(root.listHeight)
-            var chrome = header.height + search.implicitHeight + foot.implicitHeight
-                       + content.spacing * 3
-            return Math.max(Style.space(240),
-                            popup.usableCardHeight - popup.verticalContentInset - chrome)
-          }
-
-          height: Math.min(contentHeight, cap)
-          visible: rows.count > 0
+          // Into the padding on the right, which is the scrollbar's lane.
+          width: parent.width + lane
+          height: Math.max(0, content.height - y)
+          visible: rows.count > 0 || root.sweeping
           clip: true
           model: rows
-          spacing: Style.space(6)
+          // The gaps are in the delegates, because a stack has none inside it.
+          spacing: 0
           boundsBehavior: Flickable.StopAtBounds
           flickableDirection: Flickable.VerticalFlick
           interactive: contentHeight > height
           ScrollBar.vertical: ScrollBar { id: listScroll; policy: ScrollBar.AsNeeded }
 
-          // The scrollbar gets a lane of its own on the right. Sharing one
-          // with the cards puts it on top of the dismiss button in the corner
-          // of every one of them, and the button you are aiming at is the one
-          // you miss.
-          readonly property real lane: Style.space(10)
+          // The scrollbar gets a lane of its own on the right, which is the
+          // panel's padding. Sharing one with the cards puts it on top of the
+          // dismiss button in the corner of every one of them, and the button
+          // you are aiming at is the one you miss.
+          readonly property real lane: popup.padding
+
+          footer: Item {
+            readonly property bool counted: root.entries.length > 0 && root.filter === ""
+            width: list.width - list.lane
+            height: counted ? foot.implicitHeight + popup.padding * 2 : popup.padding
+
+            MouseArea { anchors.fill: parent; onClicked: root.closeStacks() }
+
+            Text {
+              id: foot
+              textFormat: Text.PlainText
+              anchors.centerIn: parent
+              width: parent.width
+              visible: parent.counted
+              horizontalAlignment: Text.AlignHCenter
+              text: root.entries.length === 1
+                ? strings.t("panel.footer.one")
+                : strings.tn("panel.footer", root.entries.length)
+                    .arg(Commons.I18n.formatNumber(root.entries.length))
+                    .arg(strings.tn("panel.footer.days", root.keepDays).arg(Commons.I18n.formatNumber(root.keepDays)))
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              color: root.foreground
+              opacity: 0.4
+            }
+          }
 
           section.property: "day"
           section.criteria: ViewSection.FullString
@@ -633,6 +1173,8 @@ Panel {
             width: list.width - list.lane
             height: dayLabel.implicitHeight + Style.space(14)
 
+            MouseArea { anchors.fill: parent; onClicked: root.closeStacks() }
+
             PanelSectionHeader {
               id: dayLabel
               anchors.left: parent.left
@@ -641,34 +1183,192 @@ Panel {
               anchors.bottomMargin: Style.space(4)
               text: daySection.section.toLocaleUpperCase()
               foreground: root.foreground
+              // Straight on the glass, so as bright as the rest of the text.
+              Binding on color { when: root.frosted; value: root.foreground }
               fontFamily: root.fontFamily
             }
           }
 
-          delegate: NotificationRow {
-            id: row
+          HoverHandler {
+            id: listHover
+            onHoveredChanged: {
+              if (hovered) return
+              last = Qt.point(-1, -1)
+              root.hoverOff()
+            }
+            // Only a pointer that moved. One lying still while the list moves
+            // under it, or the panel opens under it, selects nothing.
+            property point last: Qt.point(-1, -1)
+            onPointChanged: {
+              if (!hovered) return
+              // From the scene, because a handler in a ListView sits in its
+              // scrolled contents and its own position has that in it.
+              var at = point.scenePosition
+              var moved = last.x >= 0 && (at.x !== last.x || at.y !== last.y)
+              last = Qt.point(at.x, at.y)
+              if (moved) selectHere()
+            }
+
+            function selectHere() {
+              var at = point.scenePosition
+              var index = list.indexAt(list.width / 2, list.contentItem.mapFromItem(null, at.x, at.y).y)
+              if (index < 0) return
+              root.selectionByKey = false
+              root.selectionMoved = true
+              root.hoverOver(index)
+              // An edge too thin to read belongs to the card on top.
+              var row = rows.get(index)
+              root.select(root.readable(row) ? index : index - row.depth)
+            }
+          }
+
+          // Scrolled by wheel or by hand, the selection goes with the pointer: a
+          // selected card that has left the screen is one Delete away from
+          // being removed unseen.
+          onMovementEnded: if (listHover.hovered) listHover.selectHere()
+
+          // After this frame's animation and layout and before it is drawn,
+          // which is the only moment the list's new shape is known and can
+          // still be answered without being seen a frame late.
+          Connections {
+            target: list.Window.window
+            enabled: root.following
+            ignoreUnknownSignals: true
+            function onAfterAnimating() { root.followSelection() }
+          }
+
+          // Once a stack has finished opening or closing, which can leave the
+          // list scrolled past what is left of it.
+          Timer {
+            id: stackSettle
+            interval: 260
+            onTriggered: {
+              if (root.following) root.followSelection()
+              root.following = false
+              list.returnToBounds()
+            }
+          }
+
+          delegate: Item {
+            id: slot
             required property var model
 
-            width: list.width - list.lane
-            app: model.app
-            appIcon: model.appIcon
-            summary: model.summary
-            body: model.body
-            image: model.image
-            preview: model.preview
-            glyph: model.glyph
-            timestamp: model.timestamp
-            now: root.now
-            urgency: model.urgency
-            unread: model.timestamp > root.readMark
-            showBody: root.showBody
-            showPreview: root.showPreview
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            strings: root.translations
+            readonly property real gap: Style.space(8)
+            readonly property string key: model.key
+            readonly property int depth: model.depth
+            readonly property bool last: depth === model.stackSize - 1
+            // How far it is out from under the card on top of it: all of them
+            // in an open stack, the first two under the pointer.
+            property real fan: root.hoverStack !== "" && root.hoverStack === model.stackId ? 1 : 0
+            Behavior on fan {
+              NumberAnimation {
+                duration: typeof Style.duration === "function" ? Style.duration(180) : 180
+                easing.type: Easing.OutCubic
+              }
+            }
 
-            onClicked: root.activate(row.model)
-            onRemoveRequested: root.remove(row.model.key)
+            property real spread: model.stackSize > 1 && root.stackOpen(model.stackId) ? 1 : 0
+            Behavior on spread {
+              NumberAnimation {
+                duration: typeof Style.duration === "function" ? Style.duration(220) : 220
+                easing.type: Easing.OutCubic
+              }
+            }
+
+            readonly property real reveal: depth <= 2 ? Math.max(spread, fan) : spread
+            // What shows of it: all of the newest, and of the others an edge or
+            // a strip. Under the pointer the third one is an edge, if it is
+            // there, to say there are more.
+            readonly property real closedEdge: depth <= 2 ? Style.space(8)
+                                             : depth === 3 ? Style.space(8) * fan : 0
+            readonly property real shown: depth === 0 ? face.tall
+              : closedEdge * (1 - reveal) + face.strip * reveal
+
+            // Cards that can be seen through are drawn no further than they show.
+            clip: root.frosted && depth > 0
+            width: list.width - list.lane
+            height: (shown + (last ? gap : 0)) * (1 - shut)
+            z: -depth
+
+            // Dismissed: out to the right, the way the panel came in, and then
+            // what is below it closes the gap. As it was when it was dismissed,
+            // whatever happens to the stack it was in.
+            property real slide: 0
+            property real shut: 0
+            ListView.onRemove: if (root.leaving[key] === true) {
+              ListView.delayRemove = true
+              fan = fan
+              spread = spread
+              going.start()
+            }
+            SequentialAnimation {
+              id: going
+              NumberAnimation {
+                target: slot; property: "slide"; to: 1
+                duration: typeof Style.duration === "function" ? Style.duration(170) : 170
+                easing.type: Easing.InQuad
+              }
+              NumberAnimation {
+                target: slot; property: "shut"; to: 1
+                duration: typeof Style.duration === "function" ? Style.duration(160) : 160
+                easing.type: Easing.OutCubic
+              }
+              ScriptAction { script: slot.ListView.delayRemove = false }
+            }
+
+            // The gap between the cards.
+            MouseArea { anchors.fill: parent; onClicked: root.closeStacks() }
+
+            // Only what can be seen. A closed stack of hundreds is hundreds of
+            // rows of no height, which the list would all make at once.
+            Loader {
+              id: face
+              active: slot.depth <= 3 || slot.spread > 0
+              width: parent.width
+              opacity: 1 - slot.slide * 0.7
+              transform: Translate { x: slot.slide * list.width }
+              readonly property real tall: item ? item.implicitHeight : 0
+              readonly property real strip: item ? item.stripHeight : 0
+              sourceComponent: NotificationRow {
+                id: row
+                width: face.width
+                // A covered card hangs from its bottom edge behind the one on
+                // top, as tall as the shortest card there is so it never sticks
+                // out above it.
+                height: slot.depth === 0 ? implicitHeight : minimumHeight
+                y: slot.depth === 0 ? 0 : slot.shown - height
+                visible: slot.shown > 0.5
+                depth: slot.depth
+                reveal: slot.reveal
+                edge: slot.shown
+                stacked: slot.model.stackSize > 1
+                selected: root.selectedKey !== "" && slot.model.key === root.selectedKey
+
+                app: slot.model.app
+                appIcon: slot.model.appIcon
+                summary: slot.model.summary
+                body: slot.model.body
+                image: slot.model.image
+                preview: slot.model.preview
+                glyph: slot.model.glyph
+                timestamp: slot.model.timestamp
+                now: root.now
+                urgency: slot.model.urgency
+                unread: slot.model.timestamp > root.readMark
+                showBody: root.showBody
+                showPreview: root.showPreview
+                frosted: root.frosted
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                strings: root.translations
+
+                onClicked: root.press(slot.model.key)
+                onRemoveRequested: root.dismiss(slot.model.key)
+              }
+            }
+
+            // On its way out it takes no clicks, and lets none through either.
+            MouseArea { anchors.fill: parent; visible: going.running }
           }
         }
 
@@ -677,10 +1377,10 @@ Panel {
         Text {
           textFormat: Text.PlainText
           width: parent.width
-          visible: rows.count === 0
+          visible: rows.count === 0 && !root.sweeping
+          height: Math.max(0, content.height - y)
           horizontalAlignment: Text.AlignHCenter
-          topPadding: Style.space(22)
-          bottomPadding: Style.space(22)
+          verticalAlignment: Text.AlignVCenter
           text: !root.loaded ? strings.t("panel.loading")
               : root.filter !== "" ? strings.t("panel.noMatches").arg(root.filter)
               : strings.t("panel.empty")
@@ -689,26 +1389,6 @@ Panel {
           font.pixelSize: Style.font.caption
           color: root.foreground
           opacity: 0.55
-        }
-
-        // ---------------------------------------------------------- foot
-
-        Text {
-          textFormat: Text.PlainText
-          id: foot
-          width: parent.width
-          visible: root.entries.length > 0 && root.filter === ""
-          horizontalAlignment: Text.AlignHCenter
-          topPadding: Style.space(2)
-          text: root.entries.length === 1
-            ? strings.t("panel.footer.one")
-            : strings.tn("panel.footer", root.entries.length)
-                .arg(Commons.I18n.formatNumber(root.entries.length))
-                .arg(strings.tn("panel.footer.days", root.keepDays).arg(Commons.I18n.formatNumber(root.keepDays)))
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          color: root.foreground
-          opacity: 0.4
         }
       }
     }

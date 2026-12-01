@@ -17,7 +17,7 @@ function fixture(t, overrides = {}) {
   const store = path.join(root, "store")
   fs.mkdirSync(history, { recursive: true })
   const env = { ...process.env, NC_SRC_DIR: src, NC_SRC_HISTORY: history,
-    NC_STORE: store, NC_KEEP_DAYS: "36500", ...overrides }
+    NC_STORE: store, NC_KEEP_DAYS: "36500", NC_PICTURES: "0", ...overrides }
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const run = (...args) => JSON.parse(execFileSync(cli, args, { env, encoding: "utf8", timeout: 15000 }))
   // Qt replaces aggregate files with a rename rather than writing them in place.
