@@ -4,7 +4,7 @@ An [Omarchy](https://omarchy.org) bar widget that keeps the notifications you we
 
 Omarchy shows a notification once. This answers the question that comes ten minutes later, in the middle of something else: *what did that say?*
 
-<img src="preview.png" alt="The notification center on the right of an Omarchy desktop: a frosted glass panel of cards, with a stack of four Slack messages opened by the arrow keys" width="820">
+<img src="screenshots/what-did-that-say.webp" alt="A pointer comes down over the notification center and reads a few cards; a stack of Slack messages comes apart under it" width="820">
 
 > [!NOTE]
 > ### New in 2.0
@@ -33,6 +33,8 @@ o.bind("SUPER + Delete", "Notification center", "omarchy-shell shell toggle jank
 ```
 
 ## Using it
+
+<img src="preview.png" alt="The notification center on the right of an Omarchy desktop: a frosted glass panel of cards, with a stack of four Slack messages opened by the arrow keys" width="820">
 
 | | |
 | --- | --- |
