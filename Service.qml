@@ -31,6 +31,7 @@ Item {
 
   property var entries: []
   property double lastSeen: 0
+  property double pendingSeen: 0
   property bool loaded: false
 
   readonly property bool watching: watchProc.running
@@ -151,7 +152,14 @@ Item {
   function markSeen() {
     var stamp = Date.now()
     root.lastSeen = stamp
-    if (markProc.running) return
+    // A stamp that arrives while the previous one is still being written is
+    // kept and written when that one exits. It used to be dropped here: memory
+    // knew the newer time and the disk never did, so after a restart whatever
+    // arrived between the two read as unread again.
+    if (markProc.running) {
+      root.pendingSeen = Math.max(root.pendingSeen, stamp)
+      return
+    }
     markProc.command = root.storeCommand(["seen", String(stamp)])
     markProc.running = true
   }
@@ -279,7 +287,17 @@ Item {
     }
   }
 
-  Process { id: markProc; environment: root.storeEnvironment }
+  Process {
+    id: markProc
+    environment: root.storeEnvironment
+    onExited: {
+      if (root.pendingSeen <= 0) return
+      var stamp = root.pendingSeen
+      root.pendingSeen = 0
+      command = root.storeCommand(["seen", String(stamp)])
+      running = true
+    }
+  }
 
   Component.onCompleted: {
     Store.set(root)
