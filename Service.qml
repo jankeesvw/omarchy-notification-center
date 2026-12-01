@@ -27,7 +27,11 @@ Item {
   property int keepDays: 30
   property int maxItems: 1000
   property bool showPreview: true
-  property int pageSize: 500
+  // As many as are kept. The panel searches and counts what it has loaded, so a
+  // page shorter than the archive makes "Search everything kept" and the
+  // "N notifications kept" footer stop at the page: with the default 1000 kept,
+  // the footer said 500 and the oldest 500 could not be found.
+  readonly property int pageSize: Math.max(maxItems, 1)
 
   property var entries: []
   property double lastSeen: 0
@@ -122,6 +126,9 @@ Item {
     "NC_MAX_ITEMS": String(root.maxItems),
     "NC_PREVIEWS": root.showPreview ? "1" : "0"
   })
+
+  // The page grows and shrinks with the setting, so the archive is read again.
+  onMaxItemsChanged: if (loaded) load()
 
   signal entryAdded(var entry)
   signal entriesReset()
