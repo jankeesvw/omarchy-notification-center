@@ -4,7 +4,7 @@ An [Omarchy](https://omarchy.org) bar widget that keeps the notifications you we
 
 Omarchy shows a notification once. This answers the question that comes ten minutes later, in the middle of something else: *what did that say?*
 
-<img src="screenshots/what-did-that-say.webp" alt="A pointer comes down over the notification center and reads a few cards; a stack of Slack messages comes apart under it" width="820">
+<img src="screenshots/add-your-own-widgets.webp" alt="A pointer reads a few notifications and a stack of Slack messages comes apart under it; then clocks, share prices and the newest downloads come in beside them" width="820">
 
 > [!NOTE]
 > ### New in 2.0
