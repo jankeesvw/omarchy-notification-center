@@ -941,7 +941,19 @@ Panel {
     // With widgets there is a second column, as wide as the first, on a screen
     // that has the room.
     readonly property bool withWidgets: widgets.count > 0 && columnWidth * 2 <= screenW
-    contentWidth: columnWidth * (withWidgets ? 2 : 1) + overhang
+    // How far out that column is. A first widget saved while the panel is out
+    // has the card grow to the left for it, and the last one taken away has it
+    // close up again, rather than either happening in a single frame. Its
+    // right edge is the screen's, so only the left one moves.
+    property real widen: withWidgets ? 1 : 0
+    Behavior on widen {
+      enabled: root.opened && popup.slide === 1
+      NumberAnimation {
+        duration: typeof Style.duration === "function" ? Style.duration(320) : 320
+        easing.type: Easing.OutCubic
+      }
+    }
+    contentWidth: columnWidth + Math.round(columnWidth * widen) + overhang
     contentHeight: Math.round(Math.max(120, screenH - (barAcross ? barDepth : 0) - inset * 2))
     readonly property var edges: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
     borderSpec: barAcross ? edges
@@ -1045,28 +1057,42 @@ Panel {
         onClicked: root.closeStacks()
       }
 
-      Widgets {
-        id: widgets
+      // Whatever of the widget column the card has room for while it grows.
+      // The widgets keep their width and come in on the card's left edge, the
+      // way the whole panel comes in on its own.
+      Item {
+        id: widgetLane
         anchors.left: parent.left
+        anchors.right: content.left
         anchors.top: parent.top
         // Level with the first notification rather than with the header: the
         // bell and Clear are the list's, and the widgets start where it does.
         anchors.topMargin: header.height + content.spacing + list.sectionHeight
         anchors.bottom: parent.bottom
         anchors.bottomMargin: -popup.padding
-        width: parent.width - popup.columnWidth
-        visible: popup.withWidgets
-        center: widgetCenter
-        frosted: root.frosted
-        active: root.widgetsWanted && popup.withWidgets
-        lane: popup.padding
-        bottomPadding: popup.padding
+        visible: popup.widen > 0
+        clip: popup.widen < 1
+        opacity: Math.min(1, popup.widen * 1.4)
+
+        Widgets {
+          id: widgets
+          anchors.left: parent.left
+          anchors.top: parent.top
+          anchors.bottom: parent.bottom
+          width: popup.columnWidth - popup.padding * 2
+          center: widgetCenter
+          frosted: root.frosted
+          active: root.widgetsWanted && popup.withWidgets
+          animate: root.opened && popup.slide === 1
+          lane: popup.padding
+          bottomPadding: popup.padding
+        }
       }
 
       Column {
         id: content
         anchors.fill: parent
-        anchors.leftMargin: popup.withWidgets ? popup.columnWidth : 0
+        anchors.leftMargin: Math.round(popup.columnWidth * popup.widen)
         // Past the padding, so the list runs off the bottom of the screen
         // rather than stopping short of it.
         anchors.bottomMargin: -popup.padding

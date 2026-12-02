@@ -16,6 +16,9 @@ Item {
   property bool frosted: false
   // Nothing in a widget runs until the panel has been opened once.
   property bool active: false
+  // Whether a widget that turns up now comes in rather than just being there:
+  // with the panel out, not while it is opening.
+  property bool animate: false
   property real lane: 0
   property real bottomPadding: 0
 
@@ -76,14 +79,43 @@ Item {
       width: scroll.width - root.lane
       spacing: Style.space(8)
 
+      // The ones below a new widget make room for it.
+      move: Transition {
+        enabled: root.animate
+        NumberAnimation {
+          properties: "y"
+          duration: typeof Style.duration === "function" ? Style.duration(280) : 280
+          easing.type: Easing.OutCubic
+        }
+      }
+
       Repeater {
         model: root.active ? files : null
         delegate: WidgetCard {
+          id: card
           required property string name
           width: cards.width
           path: root.folder + "/" + name
           center: root.center
           frosted: root.frosted
+
+          // In from the left and out of nothing, the way the column itself
+          // comes in.
+          transform: Translate { id: shift }
+          ParallelAnimation {
+            id: arrive
+            NumberAnimation {
+              target: card; property: "opacity"; from: 0; to: 1
+              duration: typeof Style.duration === "function" ? Style.duration(260) : 260
+              easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+              target: shift; property: "x"; from: -Style.space(24); to: 0
+              duration: typeof Style.duration === "function" ? Style.duration(340) : 340
+              easing.type: Easing.OutCubic
+            }
+          }
+          Component.onCompleted: if (root.animate) arrive.start()
         }
       }
     }
