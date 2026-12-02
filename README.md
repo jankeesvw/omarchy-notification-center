@@ -4,7 +4,7 @@ An [Omarchy](https://omarchy.org) bar widget that keeps the notifications you we
 
 Omarchy shows a notification once. This answers the question that comes ten minutes later, in the middle of something else: *what did that say?*
 
-<img src="screenshots/what-did-that-say.webp" alt="A pointer comes down over the notification center and reads a few cards; a stack of Slack messages comes apart under it" width="820">
+<img src="screenshots/add-your-own-widgets.webp" alt="A pointer reads a few notifications and a stack of Slack messages comes apart under it; then clocks, share prices and the newest downloads come in beside them" width="820">
 
 > [!NOTE]
 > ### New in 2.0
@@ -77,6 +77,51 @@ hl.config({
 While blur is off, or with `Background` set to `Solid`, the panel has your theme's plain colour. It follows the theme either way, light ones included.
 
 <img src="screenshots/light.png" alt="The same panel on Catppuccin Latte" width="620">
+
+## Widgets
+
+Beside the notifications there can be a column of widgets, as wide as the list: clocks, a few share prices, what you downloaded last, or anything you write yourself. The panel grows to the left for it and the notifications stay where they were.
+
+<img src="screenshots/widgets.png" alt="The panel twice as wide: world clocks, share prices and the newest downloads on the left, the notifications on the right" width="820">
+
+A widget is one QML file in `~/.config/omarchy/notification-center/widgets/`. There are none until you put one there, and without them the panel is as it always was. The plugin comes with three to start from:
+
+```bash
+mkdir -p ~/.config/omarchy/notification-center/widgets
+cp ~/.config/omarchy/plugins/jankeesvw.notification-center/widgets/*.qml ~/.config/omarchy/notification-center/widgets/
+```
+
+| | |
+| --- | --- |
+| `1-clocks.qml` | Four clocks in other time zones, white by day and black at night. |
+| `2-stocks.qml` | Prices from Yahoo Finance with a line for the day so far. No key needed; it refreshes every minute while the panel is open. |
+| `3-downloads.qml` | The five newest files in `~/Downloads`. Click one to open it, or drag it into another window. |
+
+The cities, the symbols and the number of files are at the top of each file, to change. Widgets are shown in the order of their file names, and only on a screen at least twice as wide as the panel; on a narrower one the column stays away.
+
+### Writing one
+
+```qml
+import QtQuick
+
+Item {
+  readonly property string title: "Note"
+  readonly property string detail: "for today"
+  implicitHeight: words.implicitHeight
+
+  Text {
+    id: words
+    text: "Milk, bread, tea"
+    color: center.foreground
+    font.family: center.textFamily
+    font.pixelSize: 14
+  }
+}
+```
+
+The card around it, the title and the width are the panel's; how tall it is, is the widget's. Save the file and the open panel shows the new version, and a widget that does not load says why on its card, with the line it went wrong on. Anything Quickshell can do, a widget can do: the clocks ask `date` for time zones, the prices come from the web. `center` hands it the theme's colours and type, whether the panel is open, and a way to close it. All of that is in [`widgets/README.md`](widgets/README.md).
+
+A widget is code, and it runs inside the shell with everything you can do yourself. Read one you got from somebody else before you put it in the folder.
 
 ## Settings
 
