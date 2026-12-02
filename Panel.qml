@@ -75,9 +75,10 @@ Panel {
     }
   }
 
-  // Out at the edge of the screen: opened by the pointer reaching it, and gone
-  // again once the pointer is off the panel. It leaves the keyboard with the
-  // window you were typing in until you ask for the search.
+  // Out at the edge of the screen: opened by the pointer held against it, and
+  // gone again once the pointer is off the panel. Held there for a second it
+  // was meant, so the panel takes the keyboard as it does from the bell, and
+  // gives it back when it goes.
   readonly property bool edgeOpens: setting("edge", false)
   property bool peeking: false
 
@@ -1008,13 +1009,6 @@ Panel {
       HoverHandler {
         id: cardHover
         parent: keyCatcher.card
-      }
-
-      // What KeyboardPanel calls stepping aside: no keyboard, and only the card
-      // takes the pointer.
-      Binding {
-        target: popup; property: "yielding"; value: root.peeking
-        when: popup.yielding !== undefined
       }
 
       Binding {

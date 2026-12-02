@@ -118,7 +118,7 @@
         "type": "boolean",
         "label": "Open at the edge of the screen",
         "defaultValue": false,
-        "description": "Push the pointer against the right edge of the screen and the panel slides out; move off it and it slides back. The keyboard stays with the window you were working in. It does nothing over a fullscreen window, or with the bar on the right."
+        "description": "Hold the pointer against the right edge of the screen for a second and the panel slides out; move off it and it slides back. It takes the keyboard while it is out, as it does from the bell. It does nothing over a fullscreen window, or with the bar on the right."
       }
     ]
   }

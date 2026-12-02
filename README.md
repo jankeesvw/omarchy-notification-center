@@ -9,14 +9,9 @@ Omarchy shows a notification once. This answers the question that comes ten minu
 > [!NOTE]
 > ### New in 2.0
 >
-> - **A panel down the side of the screen**, as tall as a window, sliding in from the right. The cards look like the notifications they were.
-> - **Frosted glass**, with the corners of your theme.
-> - **Stacks.** Notifications from one app in a row lie on top of each other, and come apart under the pointer or the arrow keys.
-> - **Everything from the keyboard**: arrows, Enter, Delete, Escape and Ctrl+F.
-> - **Pictures are kept.** Avatars and album art sit small beside the icon of the app that sent them.
-> - **Push against the edge of the screen** to have it slide out, if you want that.
-> - **Dismissing shows.** A card slides off the way the panel came in.
-> - **Do Not Disturb takes two clicks**, and the bell says what the notification service says.
+> - A panel down the side of the screen, in frosted glass with the corners of your theme.
+> - Notifications from one app in a row lie in a stack, and come apart under the pointer or the arrow keys.
+> - Pictures are kept: avatars and album art sit beside the icon of the app that sent them.
 
 ## Install
 
@@ -95,7 +90,7 @@ While blur is off, or with `Background` set to `Solid`, the panel has your theme
 | Show pictures | on | Off stops keeping copies as well. |
 | Panel width | 420 | In the shell's spacing units. |
 | Background | Frosted glass | Or `Solid`. See above. |
-| Open at the edge of the screen | off | Push the pointer against the right edge and the panel slides out; move off it and it slides back. The keyboard stays with the window you were working in. It does nothing over a fullscreen window, or with the bar on the right. |
+| Open at the edge of the screen | off | Hold the pointer against the right edge for a second and the panel slides out; move off it and it slides back. It takes the keyboard while it is out, as it does from the bell. It does nothing over a fullscreen window, or with the bar on the right. |
 
 Leave the bell at the far right of the bar: the panel is pinned to the right edge of the screen, so a bell in the middle is a bell whose panel opens somewhere else.
 
