@@ -94,8 +94,27 @@ Panel {
 
   Timer {
     interval: 350
-    running: root.peeking && root.opened && !edge.hovered && !cardHover.hovered
+    running: root.peeking && root.opened && !edge.hovered && !cardHover.hovered && !widgetCenter.carrying
     onTriggered: root.close()
+  }
+
+  // What a widget gets to see of the panel, and may ask of it.
+  QtObject {
+    id: widgetCenter
+    readonly property color foreground: root.foreground
+    readonly property color accent: Commons.Color.accent
+    readonly property string fontFamily: root.fontFamily
+    readonly property string textFamily: "Liberation Sans"
+    readonly property bool opened: root.opened
+    // Something is being dragged out of the panel: it steps aside, so what is
+    // behind it can be dropped on, and stays until that is done.
+    property bool carrying: false
+
+    function close() { root.close() }
+    function openUrl(url) {
+      if (/^https?:\/\//i.test(String(url))) Qt.openUrlExternally(url)
+      root.close()
+    }
   }
 
   // The plugin's own strings, one catalog per Omarchy language under i18n/.
@@ -755,7 +774,15 @@ Panel {
 
   Component.onCompleted: bindStore()
 
+  // Widgets are made the first time the panel is opened, and kept.
+  property bool widgetsWanted: false
+
   onOpenedChanged: {
+    if (opened) {
+      widgets.look()
+      widgetsWanted = true
+    }
+    widgetCenter.carrying = false
     if (opened && store && store.askDnd) store.askDnd()
     if (opened && wantsFrost) blurProc.running = true
     if (!opened) {
@@ -910,7 +937,11 @@ Panel {
     // Style.gapsOut is half of Hyprland's. Beside a vertical bar KeyboardPanel
     // keeps one margin for both directions, and that one has to be nothing.
     readonly property real inset: barAcross && typeof Style.gapsOut === "number" ? Math.max(0, Style.gapsOut * 2) : 0
-    contentWidth: Math.round(Math.min(Style.space(root.panelWidth), Math.max(120, screenW))) + overhang
+    readonly property real columnWidth: Math.round(Math.min(Style.space(root.panelWidth), Math.max(120, screenW)))
+    // With widgets there is a second column, as wide as the first, on a screen
+    // that has the room.
+    readonly property bool withWidgets: widgets.count > 0 && columnWidth * 2 <= screenW
+    contentWidth: columnWidth * (withWidgets ? 2 : 1) + overhang
     contentHeight: Math.round(Math.max(120, screenH - (barAcross ? barDepth : 0) - inset * 2))
     readonly property var edges: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
     borderSpec: barAcross ? edges
@@ -966,7 +997,7 @@ Panel {
       // What KeyboardPanel calls stepping aside: no keyboard, and only the card
       // takes the pointer.
       Binding {
-        target: popup; property: "yielding"; value: root.peeking
+        target: popup; property: "yielding"; value: root.peeking || widgetCenter.carrying
         when: popup.yielding !== undefined
       }
 
@@ -1014,9 +1045,28 @@ Panel {
         onClicked: root.closeStacks()
       }
 
+      Widgets {
+        id: widgets
+        anchors.left: parent.left
+        anchors.top: parent.top
+        // Level with the first notification rather than with the header: the
+        // bell and Clear are the list's, and the widgets start where it does.
+        anchors.topMargin: header.height + content.spacing + list.sectionHeight
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: -popup.padding
+        width: parent.width - popup.columnWidth
+        visible: popup.withWidgets
+        center: widgetCenter
+        frosted: root.frosted
+        active: root.widgetsWanted && popup.withWidgets
+        lane: popup.padding
+        bottomPadding: popup.padding
+      }
+
       Column {
         id: content
         anchors.fill: parent
+        anchors.leftMargin: popup.withWidgets ? popup.columnWidth : 0
         // Past the padding, so the list runs off the bottom of the screen
         // rather than stopping short of it.
         anchors.bottomMargin: -popup.padding
@@ -1139,6 +1189,16 @@ Panel {
           // you are aiming at is the one you miss.
           readonly property real lane: popup.padding
 
+          // A day's label and the room around it, measured once so the widget
+          // column can start level with the first card under it.
+          readonly property real sectionHeight: dayMeasure.implicitHeight + Style.space(14)
+          PanelSectionHeader {
+            id: dayMeasure
+            visible: false
+            text: "TODAY"
+            fontFamily: root.fontFamily
+          }
+
           footer: Item {
             readonly property bool counted: root.entries.length > 0 && root.filter === ""
             width: list.width - list.lane
@@ -1171,7 +1231,7 @@ Panel {
             id: daySection
             required property string section
             width: list.width - list.lane
-            height: dayLabel.implicitHeight + Style.space(14)
+            height: list.sectionHeight
 
             MouseArea { anchors.fill: parent; onClicked: root.closeStacks() }
 
