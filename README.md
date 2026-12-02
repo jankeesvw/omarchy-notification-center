@@ -39,11 +39,12 @@ o.bind("SUPER + Delete", "Notification center", "omarchy-shell shell toggle jank
 | | |
 | --- | --- |
 | Up, Down | Move the selection. A stack opens as you come to it and closes behind you. |
+| Page Up, Page Down | A screenful at a time, which is mostly for a long stack. |
 | Enter, click | Open what the notification was about. On a closed stack, a click opens the stack. |
 | Delete, right-click, × | Remove it. On a closed stack the pointer removes the whole stack. |
 | Ctrl+F, `/`, the magnifier | Search everything kept. |
 | Escape | Leave the search, then close the panel. |
-| Clear | Empty the panel. |
+| Clear all | Empty the panel. |
 | The bell in the panel | Do Not Disturb: the bell brings out the button, the button does it. Right-clicking the bell in the bar opens the panel with that button out. |
 
 ### Stacks
@@ -62,9 +63,9 @@ It opens the picture the notification was about, or the web page it would have o
 
 It never runs the command the notification arrived with. That command is chosen by whoever sent the notification, so a stored one would be an attacker's command waiting for a click. Only an absolute path to an image, or an http(s) address, is kept, and it is opened by argument rather than through a shell.
 
-### Clear
+### Clear all
 
-Clear draws a line under everything you have seen. The panel empties, and what was in it ages out through the ordinary retention limits instead of being deleted on the spot. Nothing is destroyed by that click, so nothing has to be confirmed.
+Clear all draws a line under everything you have seen. The panel empties, and what was in it ages out through the ordinary retention limits instead of being deleted on the spot. Nothing is destroyed by that click, so nothing has to be confirmed.
 
 ## Frosted glass
 

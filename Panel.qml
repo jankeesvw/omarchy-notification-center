@@ -419,7 +419,8 @@ Panel {
     selectedKey = index >= 0 && index < rows.count ? rows.get(index).key : ""
   }
 
-  function moveSelection(step) {
+  // `keep` is a stack that stays open, for a page that leaves it.
+  function moveSelection(step, keep) {
     if (rows.count === 0) return
     var from = Math.max(indexOfKey(selectedKey), step > 0 ? -1 : 0)
     var to = from < 0 ? 0 : Math.max(0, Math.min(rows.count - 1, from + step))
@@ -433,12 +434,58 @@ Panel {
     // closes behind it when it leaves.
     // Up from the top of the list leaves it too, with nowhere further to go.
     var next = ({})
+    if (keep) next[keep] = true
     if (row.stackSize > 1 && from + step >= 0) next[row.stackId] = true
     if (Object.keys(next).join() !== Object.keys(openStacks).join()) openStacks = next
     selectionMoved = true
     selectionByKey = true
     select(to)
     follow()
+  }
+
+  // Page Up and Page Down: to the last card on screen, and from there a
+  // screenful on, with the selected card the first one in view, so no card is
+  // passed without having been seen. Mostly for a long stack that is open,
+  // where the arrows take one card at a time. Only cards that can be read
+  // count, not the ones under a closed stack, and a card taller than the
+  // screen is one step.
+  function pageSelection(direction) {
+    var from = indexOfKey(selectedKey)
+    var here = from < 0 ? null : list.itemAtIndex(from)
+    if (!here) {
+      moveSelection(direction)
+      return
+    }
+    var to = lastInView(from, direction)
+    if (to === from) {
+      // Only what is on screen has been made yet, so the screen goes first.
+      var y = direction > 0 ? here.y - Style.space(8)
+                            : here.y + here.height + Style.space(8) - list.height
+      list.cancelFlick()
+      list.contentY = Math.max(list.originY, Math.min(y, list.originY + list.contentHeight - list.height))
+      to = lastInView(from, direction)
+    }
+    // A page out of an open stack leaves it open: the rest of it came into
+    // view on the way, and closing it would take that away unread.
+    var row = rows.get(from)
+    moveSelection(to !== from ? to - from : direction,
+                  row.stackSize > 1 && stackOpen(row.stackId) ? row.stackId : "")
+  }
+
+  // The farthest card from the one at `from` that can be read and is wholly on
+  // screen, going one way. The gap under a card is in its height, and may hang
+  // off the screen.
+  function lastInView(from, direction) {
+    var to = from
+    var top = list.contentY
+    var bottom = list.contentY + list.height + Style.space(8)
+    for (var i = from + direction; i >= 0 && i < rows.count; i += direction) {
+      if (!readable(rows.get(i))) continue
+      var item = list.itemAtIndex(i)
+      if (!item || item.y < top - 0.5 || item.y + item.height > bottom + 0.5) break
+      to = i
+    }
+    return to
   }
 
   // Keeps a card where it is on screen while the list changes shape around it.
@@ -995,6 +1042,14 @@ Panel {
       }
 
       onMoveRequested: function(dx, dy) { if (dy !== 0) root.moveSelection(dy) }
+      // The catcher has no signal for Page Up and Page Down, and lets them
+      // through unclaimed.
+      Keys.onPressed: function(event) {
+        if (keyCatcher.blocked || event.accepted) return
+        if (event.key !== Qt.Key_PageDown && event.key !== Qt.Key_PageUp) return
+        root.pageSelection(event.key === Qt.Key_PageDown ? 1 : -1)
+        event.accepted = true
+      }
       // Enter only. The catcher has Space activate too, and a space typed at a
       // window this just opened over should not open anything.
       onReturnRequested: if (root.settled) root.activateSelection()
@@ -1051,7 +1106,7 @@ Panel {
             Button {
               anchors.verticalCenter: parent.verticalCenter
               visible: root.dnd || root.dndAsked
-              text: root.dnd ? strings.t("panel.dnd.allow") : strings.t("panel.dnd.silence")
+              text: root.dnd ? strings.t("panel.dnd.allow.ask") : strings.t("panel.dnd.silence.ask")
               foreground: root.dnd ? Commons.Color.accent : root.foreground
               fontFamily: root.fontFamily
               fontSize: Style.font.caption
@@ -1112,6 +1167,11 @@ Panel {
           Keys.onEscapePressed: root.endSearch()
           Keys.onDownPressed: root.moveSelection(1)
           Keys.onUpPressed: root.moveSelection(-1)
+          Keys.onPressed: function(event) {
+            if (event.key !== Qt.Key_PageDown && event.key !== Qt.Key_PageUp) return
+            root.pageSelection(event.key === Qt.Key_PageDown ? 1 : -1)
+            event.accepted = true
+          }
           Keys.onReturnPressed: root.activateSelection()
           Keys.onEnterPressed: root.activateSelection()
         }
@@ -1139,30 +1199,13 @@ Panel {
           // you are aiming at is the one you miss.
           readonly property real lane: popup.padding
 
+          // Room under the last card, which is also somewhere to click the
+          // stacks closed.
           footer: Item {
-            readonly property bool counted: root.entries.length > 0 && root.filter === ""
             width: list.width - list.lane
-            height: counted ? foot.implicitHeight + popup.padding * 2 : popup.padding
+            height: popup.padding
 
             MouseArea { anchors.fill: parent; onClicked: root.closeStacks() }
-
-            Text {
-              id: foot
-              textFormat: Text.PlainText
-              anchors.centerIn: parent
-              width: parent.width
-              visible: parent.counted
-              horizontalAlignment: Text.AlignHCenter
-              text: root.entries.length === 1
-                ? strings.t("panel.footer.one")
-                : strings.tn("panel.footer", root.entries.length)
-                    .arg(Commons.I18n.formatNumber(root.entries.length))
-                    .arg(strings.tn("panel.footer.days", root.keepDays).arg(Commons.I18n.formatNumber(root.keepDays)))
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              color: root.foreground
-              opacity: 0.4
-            }
           }
 
           section.property: "day"
@@ -1170,8 +1213,12 @@ Panel {
           section.delegate: Item {
             id: daySection
             required property string section
+            // Today goes without saying: what has no heading over it is from
+            // today, and the first heading is where yesterday begins.
+            readonly property bool today: section === strings.t("day.today")
             width: list.width - list.lane
-            height: dayLabel.implicitHeight + Style.space(14)
+            height: today ? 0 : dayLabel.implicitHeight + Style.space(14)
+            visible: !today
 
             MouseArea { anchors.fill: parent; onClicked: root.closeStacks() }
 

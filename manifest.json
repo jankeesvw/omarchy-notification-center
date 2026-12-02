@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "jankeesvw.notification-center",
   "name": "Notification Center",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "author": "Jankees van Woezik",
   "description": "Every notification you were sent, kept, and readable again",
   "homepage": "https://github.com/jankeesvw/omarchy-notification-center",
