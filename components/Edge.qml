@@ -31,10 +31,11 @@ PanelWindow {
     acceptedButtons: Qt.NoButton
   }
 
-  // Long enough that a pointer thrown at a corner, or on its way to the next
-  // screen, does not bring the panel out.
+  // A second against the edge, so a pointer that ends up there on its way to
+  // something else, a scrollbar or the next screen or a corner, does not bring
+  // the panel out. Only one that is kept there on purpose does.
   Timer {
-    interval: 140
+    interval: 1000
     running: area.containsMouse
     onTriggered: edge.reached()
   }

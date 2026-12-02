@@ -9,14 +9,9 @@ Omarchy shows a notification once. This answers the question that comes ten minu
 > [!NOTE]
 > ### New in 2.0
 >
-> - **A panel down the side of the screen**, as tall as a window, sliding in from the right. The cards look like the notifications they were.
-> - **Frosted glass**, with the corners of your theme.
-> - **Stacks.** Notifications from one app in a row lie on top of each other, and come apart under the pointer or the arrow keys.
-> - **Everything from the keyboard**: arrows, Enter, Delete, Escape and Ctrl+F.
-> - **Pictures are kept.** Avatars and album art sit small beside the icon of the app that sent them.
-> - **Push against the edge of the screen** to have it slide out, if you want that.
-> - **Dismissing shows.** A card slides off the way the panel came in.
-> - **Do Not Disturb takes two clicks**, and the bell says what the notification service says.
+> - A panel down the side of the screen, in frosted glass with the corners of your theme.
+> - Notifications from one app in a row lie in a stack, and come apart under the pointer or the arrow keys.
+> - Pictures are kept: avatars and album art sit beside the icon of the app that sent them.
 
 ## Install
 
@@ -39,11 +34,12 @@ o.bind("SUPER + Delete", "Notification center", "omarchy-shell shell toggle jank
 | | |
 | --- | --- |
 | Up, Down | Move the selection. A stack opens as you come to it and closes behind you. |
+| Page Up, Page Down | A screenful at a time, which is mostly for a long stack. |
 | Enter, click | Open what the notification was about. On a closed stack, a click opens the stack. |
 | Delete, right-click, × | Remove it. On a closed stack the pointer removes the whole stack. |
 | Ctrl+F, `/`, the magnifier | Search everything kept. |
 | Escape | Leave the search, then close the panel. |
-| Clear | Empty the panel. |
+| Clear all | Empty the panel. |
 | The bell in the panel | Do Not Disturb: the bell brings out the button, the button does it. Right-clicking the bell in the bar opens the panel with that button out. |
 
 ### Stacks
@@ -62,9 +58,9 @@ It opens the picture the notification was about, or the web page it would have o
 
 It never runs the command the notification arrived with. That command is chosen by whoever sent the notification, so a stored one would be an attacker's command waiting for a click. Only an absolute path to an image, or an http(s) address, is kept, and it is opened by argument rather than through a shell.
 
-### Clear
+### Clear all
 
-Clear draws a line under everything you have seen. The panel empties, and what was in it ages out through the ordinary retention limits instead of being deleted on the spot. Nothing is destroyed by that click, so nothing has to be confirmed.
+Clear all draws a line under everything you have seen. The panel empties, and what was in it ages out through the ordinary retention limits instead of being deleted on the spot. Nothing is destroyed by that click, so nothing has to be confirmed.
 
 ## Frosted glass
 
@@ -139,7 +135,7 @@ A widget is code, and it runs inside the shell with everything you can do yourse
 | Show pictures | on | Off stops keeping copies as well. |
 | Panel width | 420 | In the shell's spacing units. |
 | Background | Frosted glass | Or `Solid`. See above. |
-| Open at the edge of the screen | off | Push the pointer against the right edge and the panel slides out; move off it and it slides back. The keyboard stays with the window you were working in. It does nothing over a fullscreen window, or with the bar on the right. |
+| Open at the edge of the screen | off | Hold the pointer against the right edge for a second and the panel slides out; move off it and it slides back. It takes the keyboard while it is out, as it does from the bell. It does nothing over a fullscreen window, or with the bar on the right. |
 
 Leave the bell at the far right of the bar: the panel is pinned to the right edge of the screen, so a bell in the middle is a bell whose panel opens somewhere else.
 
