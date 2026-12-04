@@ -294,7 +294,16 @@ Item {
           sourceSize.width: width * 2
           sourceSize.height: height * 2
           fillMode: Image.PreserveAspectFit
-          asynchronous: true
+          // A file is read on the loader thread, a theme icon on this one.
+          // Quickshell draws image://icon/ through QIcon, and QIcon's icon
+          // cache is not safe to use from two threads at once. The GUI thread
+          // is in it all the time: every iconPath() above looks a name up
+          // there, and so does the rest of the shell. An icon loading on the
+          // loader thread at the same moment can crash the whole shell, bar
+          // and all (omacom/omarchy#16176). Tied to the source itself rather
+          // than to what it is worked out from, so it has already changed by
+          // the time the new picture starts to load.
+          asynchronous: !String(source).startsWith("image://")
           smooth: true
         }
 
@@ -320,7 +329,8 @@ Item {
             sourceSize.width: width * 2
             sourceSize.height: height * 2
             fillMode: Image.PreserveAspectFit
-            asynchronous: true
+            // A theme icon on this thread, as for the icon above.
+            asynchronous: !String(source).startsWith("image://")
             smooth: true
           }
         }
@@ -338,7 +348,8 @@ Item {
         sourceSize.width: width * 2
         sourceSize.height: height * 2
         fillMode: Image.PreserveAspectFit
-        asynchronous: true
+        // A theme icon on this thread, as for the icon above.
+        asynchronous: !String(source).startsWith("image://")
         smooth: true
       }
 
