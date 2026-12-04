@@ -37,6 +37,7 @@ o.bind("SUPER + Delete", "Notification center", "omarchy-shell shell toggle jank
 | Page Up, Page Down | A screenful at a time, which is mostly for a long stack. |
 | Enter, click | Open what the notification was about. On a closed stack, a click opens the stack. |
 | Delete, right-click, × | Remove it. On a closed stack the pointer removes the whole stack. |
+| The copy button beside × | Copy its title and message, as plain text, to the clipboard. |
 | Ctrl+F, `/`, the magnifier | Search everything kept. |
 | Escape | Leave the search, then close the panel. |
 | Clear all | Empty the panel. |
