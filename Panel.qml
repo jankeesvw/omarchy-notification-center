@@ -1085,7 +1085,7 @@ Panel {
       }
       Loader {
         active: root.frosted && keyCatcher.card !== null
-        Component.onCompleted: setSource("components/Frost.qml", { window: popup, card: keyCatcher.card })
+        Component.onCompleted: setSource("components/Frost.qml", { popup: popup, card: keyCatcher.card })
         onStatusChanged: if (status === Loader.Error) root.canFrost = false
       }
       Binding {
