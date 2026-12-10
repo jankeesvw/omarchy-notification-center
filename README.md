@@ -54,7 +54,7 @@ Only an unbroken run on one day is stacked, so the list keeps the order things a
 
 ### What a click does
 
-It opens the picture the notification was about, or the web page it would have opened, or focuses the app that sent it. A Slack card opens the conversation, thread and all: Slack logs the ids of every notification it raises, and the one logged the moment this one arrived is the one it came from. Slack keeps that log for a couple of weeks; past that, or with the snap or Flatpak, the card focuses Slack.
+It opens the picture the notification was about, or the web page it would have opened, or focuses the app that sent it, opening it if it has no window. A Slack card opens the conversation, thread and all: Slack logs the ids of every notification it raises, and the one logged the moment this one arrived is the one it came from. Slack keeps that log for a couple of weeks; past that, or with the snap or Flatpak, the card focuses Slack.
 
 It never runs the command the notification arrived with. That command is chosen by whoever sent the notification, so a stored one would be an attacker's command waiting for a click. Only an absolute path to an image, or an http(s) address, is kept, and it is opened by argument rather than through a shell.
 
