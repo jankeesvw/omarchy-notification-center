@@ -9,6 +9,7 @@ import qs.Ui
 import "components"
 import "Store.js" as Store
 import "lib/SlackLink.js" as SlackLink
+import "lib/AppEntry.js" as AppEntry
 
 // A notification center for Omarchy: everything you were sent, still there
 // when you go back for it.
@@ -247,7 +248,15 @@ Panel {
     Qt.callLater(function() { if (root.opened) keyCatcher.forceActiveFocus() })
   }
 
-  Process { id: focusProc }
+  // An app with no window to focus, closed or hidden in the tray, is launched.
+  Process {
+    id: focusProc
+    property string launchId: ""
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && launchId !== "")
+        Quickshell.execDetached(["uwsm-app", "--", "gtk-launch", "--", launchId + ".desktop"])
+    }
+  }
 
   // The cards that were dismissed, by key, until they have slid out. A row can
   // also go because a search no longer matches it, and that one simply goes.
@@ -711,7 +720,7 @@ Panel {
       root.close()
       return
     }
-    focusApp(row.app)
+    focusApp(row.app, true)
     root.close()
   }
 
@@ -789,15 +798,18 @@ Panel {
   // It matches the name against window classes as a regular expression, and an
   // app's name is rarely its class to the letter: "Telegram Desktop" is
   // org.telegram.desktop. So the gaps match any separator, and the classes the
-  // app's desktop entry names are tried as well.
-  function focusApp(app) {
+  // app's desktop entry names are tried as well. With `launch`, an app that has
+  // no such window is started from that entry.
+  function focusApp(app, launch) {
     var escape = function(text) { return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") }
     var patterns = [app.split(/[ ._-]+/).filter(function(word) { return word !== "" }).join("[ ._-]*")]
     var entry = DesktopEntries.heuristicLookup(app)
+      || AppEntry.find(DesktopEntries.applications.values, app)
     var classes = entry ? [entry.startupClass, entry.id] : []
     for (var i = 0; i < classes.length; i++)
       if (/^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/.test(String(classes[i] || "")))
         patterns.push("^" + escape(classes[i]) + "$")
+    focusProc.launchId = launch && entry ? entry.id : ""
     focusProc.command = [root.omarchyPath + "/bin/omarchy-hyprland-focus-app", patterns.join("|")]
     focusProc.running = true
   }
@@ -814,7 +826,7 @@ Panel {
 
   function openSlack(url) {
     slackLog.path = ""
-    focusApp(slackLog.app)
+    focusApp(slackLog.app, url === "")
     if (url !== "") Qt.openUrlExternally(url)
   }
 
