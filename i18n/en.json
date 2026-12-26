@@ -19,5 +19,19 @@
   "day.thisYearFormat": "d MMMM",
   "day.otherYearFormat": "d MMMM yyyy",
   "row.now": "now",
-  "row.minutesAgo": { "one": "%1m ago", "other": "%1m ago" }
+  "row.minutesAgo": { "one": "%1m ago", "other": "%1m ago" },
+  "widget.loadError": "Does not load",
+  "widget.clocks.title": "World clocks",
+  "widget.clocks.tomorrow": "%1 tomorrow",
+  "widget.clocks.yesterday": "%1 yesterday",
+  "widget.stocks.title": "Stocks",
+  "widget.stocks.offline": "No connection",
+  "widget.downloads.title": "Downloads",
+  "widget.downloads.open": "Open folder",
+  "widget.downloads.empty": "Nothing in here",
+  "widget.downloads.folder": "Folder",
+  "widget.downloads.folderBadge": "DIR",
+  "widget.downloads.fileBadge": "FILE",
+  "widget.downloads.hoursAgo": { "one": "%1h ago", "other": "%1h ago" },
+  "widget.downloads.dateFormat": "d MMM"
 }

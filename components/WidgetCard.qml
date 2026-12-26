@@ -18,7 +18,7 @@ Rectangle {
 
   readonly property string name: path.split("/").pop()
   readonly property string title: error !== "" ? name : widget && widget.title !== undefined ? String(widget.title) : ""
-  readonly property string detail: error !== "" ? "Does not load" : widget && widget.detail !== undefined ? String(widget.detail) : ""
+  readonly property string detail: error !== "" ? center.translations.t("widget.loadError") : widget && widget.detail !== undefined ? String(widget.detail) : ""
   readonly property bool opens: widget !== null && error === "" && typeof widget.titleClicked === "function"
 
   readonly property color base: Commons.Color.popups.background

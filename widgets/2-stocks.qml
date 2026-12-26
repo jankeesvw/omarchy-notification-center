@@ -11,8 +11,9 @@ Item {
   // ---- yours to change
   readonly property var symbols: ["AAPL", "NVDA", "ASML.AS", "^GSPC", "BTC-USD"]
 
-  readonly property string title: "Stocks"
-  readonly property string detail: failed ? "No connection" : updated > 0 ? Qt.formatDateTime(new Date(updated), "HH:mm") : ""
+  readonly property string title: center.translations.t("widget.stocks.title")
+  readonly property string detail: failed ? center.translations.t("widget.stocks.offline")
+    : updated > 0 ? Qt.formatDateTime(new Date(updated), "HH:mm") : ""
 
   implicitHeight: list.height - Style.space(6)
 

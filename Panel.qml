@@ -108,6 +108,7 @@ Panel {
     readonly property string fontFamily: root.fontFamily
     readonly property string textFamily: "Liberation Sans"
     readonly property bool opened: root.opened
+    readonly property var translations: root.translations
     // Something is being dragged out of the panel: it steps aside, so what is
     // behind it can be dropped on, and stays until that is done.
     property bool carrying: false
@@ -1294,7 +1295,7 @@ Panel {
           PanelSectionHeader {
             id: dayMeasure
             visible: false
-            text: "TODAY"
+            text: strings.t("day.today").toLocaleUpperCase()
             fontFamily: root.fontFamily
           }
 

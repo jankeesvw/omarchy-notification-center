@@ -13,8 +13,9 @@ Item {
   readonly property int shown: 5
   readonly property url folder: StandardPaths.writableLocation(StandardPaths.DownloadLocation)
 
-  readonly property string title: "Downloads"
-  readonly property string detail: "Open folder"
+  readonly property string title: center.translations.t("widget.downloads.title")
+  readonly property string detail: center.translations.t("widget.downloads.open")
+  readonly property var dateLocale: Qt.locale(I18n.formatLocale)
   function titleClicked() { open(local(folder)) }
 
   implicitHeight: newest.length > 0 ? list.height : empty.implicitHeight
@@ -45,15 +46,18 @@ Item {
       bytes /= 1000
       step++
     }
-    return (step > 1 && bytes < 100 ? bytes.toFixed(1) : Math.round(bytes)) + " " + units[step]
+    return I18n.formatNumber(bytes, step > 1 && bytes < 100 ? 1 : 0) + " " + units[step]
   }
 
   function age(date) {
     var minutes = Math.floor((now - date.getTime()) / 60000)
-    if (minutes < 1) return "now"
-    if (minutes < 60) return minutes + "m ago"
-    if (minutes < 60 * 24) return Math.floor(minutes / 60) + "h ago"
-    return Qt.formatDate(date, "d MMM")
+    if (minutes < 1) return center.translations.t("row.now")
+    if (minutes < 60) return center.translations.tn("row.minutesAgo", minutes).arg(I18n.formatNumber(minutes))
+    if (minutes < 60 * 24) {
+      var hours = Math.floor(minutes / 60)
+      return center.translations.tn("widget.downloads.hoursAgo", hours).arg(I18n.formatNumber(hours))
+    }
+    return date.toLocaleDateString(root.dateLocale, center.translations.t("widget.downloads.dateFormat"))
   }
 
   // What kind of file it is, as a colour; the letters on it say the rest.
@@ -71,7 +75,8 @@ Item {
 
   function letters(name, isDir) {
     var ending = /\.([a-z0-9]{1,4})$/i.exec(name)
-    return isDir ? "DIR" : ending ? ending[1].toUpperCase() : "FILE"
+    return isDir ? center.translations.t("widget.downloads.folderBadge")
+      : ending ? ending[1].toUpperCase() : center.translations.t("widget.downloads.fileBadge")
   }
 
   // The first few only: a download folder can hold thousands.
@@ -110,7 +115,7 @@ Item {
     id: empty
     textFormat: Text.PlainText
     visible: root.newest.length === 0
-    text: "Nothing in here"
+    text: center.translations.t("widget.downloads.empty")
     font.family: center.textFamily
     font.pixelSize: Style.font.body
     color: center.foreground
@@ -225,7 +230,7 @@ Item {
           }
           Text {
             textFormat: Text.PlainText
-            text: (row.modelData.isDir ? "Folder" : root.size(row.modelData.bytes))
+            text: (row.modelData.isDir ? center.translations.t("widget.downloads.folder") : root.size(row.modelData.bytes))
               + "  ·  " + root.age(row.modelData.modified)
             font.family: center.textFamily
             font.pixelSize: Style.font.bodySmall

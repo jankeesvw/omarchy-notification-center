@@ -14,8 +14,15 @@ Item {
     { city: "Tokyo", zone: "Asia/Tokyo" }
   ]
 
-  readonly property string title: "World clocks"
+  readonly property string title: center.translations.t("widget.clocks.title")
   readonly property string detail: Qt.formatDateTime(new Date(now), "HH:mm")
+
+  function timeLabel(hours, minutes, dayOffset) {
+    var time = Qt.formatTime(new Date(2000, 0, 1, hours, minutes), "HH:mm")
+    if (dayOffset > 0) return center.translations.t("widget.clocks.tomorrow").arg(time)
+    if (dayOffset < 0) return center.translations.t("widget.clocks.yesterday").arg(time)
+    return time
+  }
 
   implicitHeight: clocks.height
 
@@ -158,8 +165,7 @@ Item {
           textFormat: Text.PlainText
           width: parent.width
           horizontalAlignment: Text.AlignHCenter
-          text: Qt.formatTime(new Date(2000, 0, 1, place.hours, place.minutes), "HH:mm")
-            + (place.days > 0 ? " tomorrow" : place.days < 0 ? " yesterday" : "")
+          text: root.timeLabel(place.hours, place.minutes, place.days)
           font.family: center.textFamily
           font.pixelSize: Style.font.caption
           color: center.foreground
@@ -170,7 +176,7 @@ Item {
           textFormat: Text.PlainText
           width: parent.width
           horizontalAlignment: Text.AlignHCenter
-          text: (place.ahead >= 0 ? "+" : "−") + Math.abs(place.ahead) + " h"
+          text: (place.ahead >= 0 ? "+" : "−") + I18n.formatNumber(Math.abs(place.ahead)) + " h"
           font.family: center.textFamily
           font.pixelSize: Style.font.caption
           color: center.foreground
