@@ -40,6 +40,7 @@ The card around it, the title and the width are taken care of. `implicitHeight` 
 | `center` | |
 |---|---|
 | `opened` | Whether the panel is out. Run your timers on it, so nothing happens while nobody is looking. |
+| `translations` | Look up strings from the notification center's catalogs with `t(key)` and `tn(key, count)`. |
 | `foreground`, `accent` | The theme's colours. |
 | `textFamily`, `fontFamily` | The type of the notifications, and of the bar. |
 | `close()` | Closes the panel. |
