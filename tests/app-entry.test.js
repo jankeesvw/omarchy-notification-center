@@ -25,3 +25,11 @@ test("does not match part of a name", () => {
 test("skips entries hidden from the launcher", () => {
   assert.strictEqual(find([{ ...telegram, noDisplay: true }], "Telegram"), null)
 })
+
+// "Claude" is only the Name= of com.anthropic.Claude, which heuristicLookup
+// misses. There is nothing here to run QML in, so this reads the row.
+test("a row falls back to this for its app's icon", () => {
+  const row = fs.readFileSync(path.join(__dirname, "..", "components", "NotificationRow.qml"), "utf8")
+  assert.match(row, /^import "\.\.\/lib\/AppEntry\.js" as AppEntry$/m)
+  assert.match(row, /DesktopEntries\.heuristicLookup\(app\)\s*\|\|\s*AppEntry\.find\(applications, app\)/)
+})
