@@ -5,6 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "WebApps.js" as WebApps
+import "../lib/AppEntry.js" as AppEntry
 
 // One notification, as it reads after the fact.
 //
@@ -91,7 +92,9 @@ Item {
       var themed = Quickshell.iconPath(names[i], true)
       if (themed !== "") return themed
     }
-    var entry = applications.length > 0 ? DesktopEntries.heuristicLookup(app) : null
+    var entry = applications.length > 0
+      ? DesktopEntries.heuristicLookup(app) || AppEntry.find(applications, app)
+      : null
     return entry ? resolve(entry.icon) : ""
   }
   readonly property string picture: resolve(image)
