@@ -68,6 +68,27 @@ Item {
   signal clicked()
   signal removeRequested()
 
+  // Set for a second after the copy button is pressed, so the icon can show a
+  // tick and you know the click landed.
+  property bool copied: false
+
+  // Plain text only: the same tag-stripped strings the card shows, never the
+  // raw markup the sender supplied.
+  function copyText() {
+    var text = cleanSummary
+    if (cleanBody !== "") text = text === "" ? cleanBody : text + "\n" + cleanBody
+    if (text === "") return
+    Quickshell.execDetached(["wl-copy", "--", text])
+    copied = true
+    copiedTimer.restart()
+  }
+
+  Timer {
+    id: copiedTimer
+    interval: 1000
+    onTriggered: root.copied = false
+  }
+
   // A covered card reaches up behind the one on top of it, and the pointer up
   // there is on that one.
   readonly property bool hovered: hover.hovered && (!covered || hover.point.position.y >= height - edge)
@@ -369,7 +390,10 @@ Item {
             textFormat: Text.PlainText
             id: title
             anchors.left: parent.left
-            width: parent.width - whenLabel.implicitWidth - Style.space(10)
+            // Leaves room for whichever is wider, the time or the two buttons
+            // that replace it, so the title never rewraps under the pointer.
+            width: parent.width - Math.max(whenLabel.implicitWidth,
+              copyButton.implicitWidth + copyButton.anchors.rightMargin + dismiss.implicitWidth) - Style.space(10)
             // A toast with no summary still has a first line here, because the
             // time needs something to sit beside.
             text: root.cleanSummary !== "" ? root.cleanSummary : root.app
@@ -383,9 +407,9 @@ Item {
             color: root.foreground
           }
 
-          // Swapped for the dismiss button while the pointer is over the card.
-          // They never coexist, so neither has to make room for the other, and
-          // the corner stays quiet until you reach for it.
+          // Swapped for the copy and dismiss buttons while the pointer is over
+          // the card. They never coexist, and the corner stays quiet until you
+          // reach for it.
           Text {
             textFormat: Text.PlainText
             id: whenLabel
@@ -399,7 +423,36 @@ Item {
             opacity: 0.5
           }
 
+          // Copy sits just left of dismiss and is drawn the same way, so the
+          // corner still reads as one quiet pair of controls.
           Text {
+            id: copyButton
+            textFormat: Text.PlainText
+            anchors.right: dismiss.left
+            // Wider than the two click areas reach past their glyphs (5 + 5),
+            // so a click between them never lands on dismiss.
+            anchors.rightMargin: Style.space(12)
+            anchors.verticalCenter: whenLabel.verticalCenter
+            visible: root.hovered
+            // Nerd Font content-copy, swapped for a check mark once copied.
+            text: root.copied ? "\udb80\udd2c" : "\udb80\udd8f"
+            font.family: root.fontFamily
+            font.pixelSize: Math.round(Style.font.caption * 1.44)
+            color: root.foreground
+            opacity: copyMouse.containsMouse || root.copied ? 1 : 0.6
+
+            MouseArea {
+              id: copyMouse
+              anchors.fill: parent
+              anchors.margins: -Style.space(5)
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.copyText()
+            }
+          }
+
+          Text {
+            id: dismiss
             textFormat: Text.PlainText
             anchors.right: parent.right
             anchors.verticalCenter: whenLabel.verticalCenter
